@@ -15,7 +15,7 @@ const { Reservas } = require("./reservas");
 const { str } = T;
 const idOk = id => /^[A-Za-z0-9_-]{1,40}$/.test(id);
 const SERVICIOS = ["aire", "maletero", "mascotas", "ninos", "silla_ruedas", "fuera_ciudad", "encomiendas", "transferencia"];
-const TILES = process.env.TILES_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const MAPA = (process.env.MAPA_URL || "https://tiles.openfreemap.org").replace(/\/+$/, "");
 const CENTRAL = { telefono: "+593 6 273 6353", whatsapp: "", facebook: "https://www.facebook.com/people/Taxis-Los-Jardines/100010078952578/", confirmado: false };
 
 // Teléfonos de Ecuador en un solo formato: 0991234567 -> +593991234567
@@ -60,12 +60,11 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  const origenTiles = new URL(TILES.replace(/\{\w\}/g, "a")).origin;
   app.use((_req, res, next) => {
     res.set({
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY",
       "Permissions-Policy": "geolocation=(self), screen-wake-lock=(self), camera=(), microphone=()",
-      "Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob: ${origenTiles}; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
+      "Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${new URL(MAPA).origin}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
     });
     next();
   });
@@ -108,7 +107,7 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
 
   // ---------- Público ----------
   app.get("/api/config", (_req, res) => res.json({
-    centro: geo.CENTRO, tiles: TILES, central, demo: demo || null, push: push.publica,
+    centro: geo.CENTRO, mapa: MAPA, central, demo: demo || null, push: push.publica,
     tarifas: { ...tarifas, noche: T.esNoche(tarifas), mostrar: !!tarifas.mostrar, minimo: tarifas.mostrar ? T.estimar(0, tarifas).valor : null }
   }));
   const directorio = () => [...d.taxistas.values()].map(t => d.perfil(t));
@@ -118,10 +117,11 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
     const vs = await store.buscar("viajes", { conductorId: t.id, estado: "finalizado" }, { orden: "creado", limite: 80 });
     const resenas = vs.filter(v => v.data.calif?.alConductor?.comentario).slice(0, 15)
       .map(({ data: v }) => ({ nombre: primerNombre(v.pasajero.nombre), estrellas: v.calif.alConductor.estrellas, comentario: v.calif.alConductor.comentario, t: v.calif.alConductor.t }));
-    res.json({ ...d.perfil(t), resenas });
+    const reparto = [5, 4, 3, 2, 1].map(n => vs.filter(v => v.data.calif?.alConductor?.estrellas === n).length);
+    res.json({ ...d.perfil(t), resenas, reparto });
   }));
   const puntoTexto = s => { const [lat, lng] = String(s || "").split(","); return lng === undefined ? null : geo.punto({ lat, lng }); };
-  app.get("/api/cerca", (req, res) => { const p = puntoTexto(req.query.p); res.json(p ? d.cerca(p) : []); });
+  app.get("/api/cerca", (req, res) => { const p = puntoTexto(req.query.p); res.json(d.cerca(p || geo.CENTRO, req.quien?.rol === "pasajero")); });
   app.get("/api/buscar", a(async (req, res) => {
     limite("geo" + req.ip, 240, 60000);
     const q = str(req.query.q, 80); if (q.length < 3) return res.json([]);

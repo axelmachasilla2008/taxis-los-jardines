@@ -49,8 +49,8 @@ const filaDest = i => `<div class="nota pila" data-dest><div class="campo"><labe
 
 function pintar() {
   $("#tabs").innerHTML = Object.entries(TABS).map(([k, [t]]) => `<button class="ficha" aria-pressed="${k === s.tab}" data-a="tab" data-v="${k}">${t}</button>`).join("");
-  const y = scrollY; s.sucio = false; m = null; $("#cuerpo").innerHTML = TABS[s.tab][1](); scrollTo(0, y);
-  if (s.tab === "hoy") { m = crearMapa($("#mapaP"), s.cfg); pintarMapa(); const p = s.d.taxistas.filter(t => t.pos).map(t => t.pos); if (p.length) m.map.fitBounds(p.map(x => [x.lat, x.lng]), { padding: [50, 50], maxZoom: 15 }); }
+  const y = scrollY, mapa = m && $("#mapaP"); s.sucio = false; if (m && s.tab !== "hoy") { m.quitar(); m = null; } $("#cuerpo").innerHTML = TABS[s.tab][1](); if (m) $("#mapaP").replaceWith(mapa); scrollTo(0, y);
+  if (s.tab === "hoy") { const nuevo = !m; m ||= crearMapa($("#mapaP"), s.cfg); pintarMapa(); if (nuevo) m.encuadrar(s.d.taxistas.map(t => t.pos), 15); }
   if (s.tab === "tarifas") ejemplo();
 }
 function pintarMapa() { if (!m) return; const ids = new Set(); for (const t of s.d.taxistas) if (t.pos) { ids.add(t.id); m.auto(t.id, t.pos, { titulo: t.unidad || primerNombre(t.nombre), ocupado: t.estado !== "disponible", alTocar: () => A.taxista({ id: t.id }) }); } m.soloAutos(ids); }
@@ -59,7 +59,7 @@ const refrescar = demora(async () => {
   const d = await api("GET", "/api/admin/resumen").catch(() => null); if (!d) return; const antes = s.d; s.d = d;
   if (s.sucio || ["tarifas", "central", "pasajeros"].includes(s.tab) || document.activeElement?.id === "qp") return;
   if (s.tab === "hoy" && antes && m && JSON.stringify([antes.activos, antes.dias, antes.taxistas.map(t => t.estado)]) === JSON.stringify([d.activos, d.dias, d.taxistas.map(t => t.estado)])) return pintarMapa();
-  const v = m && [m.map.getCenter(), m.map.getZoom()]; pintar(); if (v && m) m.map.setView(...v, { animate: false });
+  pintar();
 }, 400);
 
 const nval = id => Number($(id).value.trim().replace(",", "."));

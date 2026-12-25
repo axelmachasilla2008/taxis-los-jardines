@@ -43,8 +43,8 @@ Pruebas del servidor: `npm test`.
 | `ADMIN_PASSWORD` | Clave para entrar al Panel. |
 | `JWT_SECRET` | Texto secreto largo para firmar las sesiones (Render lo genera solo). |
 | `DB_NAME` | Opcional. Nombre de la base (por defecto `taxis_los_jardines`). |
-| `TILES_URL`, `OSRM_URL`, `PHOTON_URL` | Opcionales. Servicios de mapa, rutas y búsqueda. |
+| `MAPA_URL`, `OSRM_URL`, `PHOTON_URL` | Opcionales. Servicios de mapa, rutas y búsqueda. |
 
 Nunca subas estos valores al repositorio.
 
-El mapa (OpenStreetMap), las rutas (OSRM) y la búsqueda (Photon) usan por defecto servicios públicos gratuitos, pensados para poco uso y sin garantía. Si la cooperativa crece, contrata un proveedor y cambia esas tres variables.
+El mapa (OpenFreeMap, con datos de OpenStreetMap), las rutas (OSRM) y la búsqueda (Photon) usan por defecto servicios públicos gratuitos, pensados para poco uso y sin garantía. Si la cooperativa crece, contrata un proveedor y cambia esas tres variables.

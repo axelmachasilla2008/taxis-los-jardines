@@ -116,14 +116,16 @@ class Despacho {
   }
 
   // Taxis libres alrededor, sin nombres y con la posición redondeada (unos 100 m): se ven en el mapa sin exponer a nadie.
-  cerca(p) {
-    const r = [];
+  // Los minutos por taxista van aparte, sin relación con los puntos del mapa, y solo para pasajeros con cuenta.
+  cerca(p, conNombres) {
+    const r = [], llegan = [];
     for (const t of this.taxistas.values()) {
       const q = this.libre(t.id) && this.posicionFresca(t.id); if (!q) continue;
-      const m = geo.distancia(p, q);
-      if (m <= this.op.radioM) r.push({ lat: +q.lat.toFixed(3), lng: +q.lng.toFixed(3), rumbo: q.rumbo, segundos: geo.segundosA(m) });
+      const v = { lat: +q.lat.toFixed(3), lng: +q.lng.toFixed(3) }, m = geo.distancia(p, v); if (m > this.op.radioM) continue;
+      r.push({ ...v, rumbo: q.rumbo }); llegan.push({ id: t.id, min: Math.max(1, Math.ceil(geo.segundosA(m) / 60)) });
     }
-    return r.sort((a, b) => a.segundos - b.segundos).slice(0, 20);
+    llegan.sort((a, b) => a.min - b.min);
+    return { taxis: r.sort((a, b) => a.lat - b.lat || a.lng - b.lng).slice(0, 40), min: llegan[0]?.min ?? null, llegan: conNombres ? llegan.slice(0, 20) : [] };
   }
 
   // ---------- Pedir ----------
@@ -357,7 +359,7 @@ class Despacho {
       ...this.comun(v), compartir: v.compartir, reintento: !!v.reintento, preferido: v.preferido, calificado: v.calif?.alConductor?.estrellas || 0,
       conductor: v.conductor && { ...v.conductor, id: v.conductorId, estrellas: promedio(t?.calif), opiniones: t?.calif?.n || 0, viajes: t?.viajes || 0 },
       pos: ACTIVOS.includes(v.estado) && v.conductorId ? this.posiciones.get(v.conductorId) || null : null,
-      oferta: o ? { unidad: o.unidad || "", nombre: primerNombre(o.nombre), metros: v.oferta.metros } : null
+      oferta: o ? { id: o.id, unidad: o.unidad || "", nombre: primerNombre(o.nombre), foto: o.foto || 0, estrellas: promedio(o.calif), opiniones: o.calif?.n || 0, metros: v.oferta.metros, segundos: geo.segundosA(v.oferta.metros) } : null
     };
   }
   vistaConductor(v) { return { ...this.comun(v), pasajero: { ...v.pasajero, id: v.pasajeroId }, calificado: v.calif?.alPasajero?.estrellas || 0 }; }

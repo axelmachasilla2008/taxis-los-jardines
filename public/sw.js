@@ -1,5 +1,5 @@
 // Guarda la aplicación en el celular para que abra rápido. Siempre pide primero la versión nueva; los datos (/api) nunca se guardan.
-const CAJA = "jardines-2";
+const CAJA = "jardines-3";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CAJA).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 // Aviso del servidor con la aplicación cerrada o la pantalla apagada.

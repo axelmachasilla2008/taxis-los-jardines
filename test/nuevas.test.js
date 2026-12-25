@@ -65,6 +65,18 @@ test("un taxista con el celular bloqueado recibe el pedido si activó los avisos
   await api("POST", `/api/viajes/${v.id}/cancelar`, {}, p.t); await api("DELETE", "/api/admin/taxistas/" + c.id, null, admin);
 });
 
+test("el pasajero ve en cuántos minutos llega cada taxista y el reparto de estrellas", async () => {
+  const p = await pasajero(), c = await taxista({ lat: 0.34567, lng: -79.47654 }), u = "/api/cerca?p=0.33,-79.4712";
+  const libre = (await api("GET", u)).d, con = (await api("GET", u, null, p.t)).d;
+  assert.equal(libre.min > 0, true); assert.deepEqual(libre.llegan, [], "sin cuenta no se dice quién es"); assert.deepEqual(libre.taxis[0], { lat: 0.346, lng: -79.477, rumbo: null });
+  assert.deepEqual(con.llegan, [{ id: c.id, min: con.min }]); assert.equal(JSON.stringify(con.taxis).includes(c.id), false);
+  const { d: v } = await api("POST", "/api/viajes", { origen: CASA, pago: "efectivo" }, p.t); assert.equal(v.oferta.id, c.id); assert.equal(v.oferta.segundos > 0, true);
+  await api("POST", `/api/conductor/oferta/${v.id}`, { acepta: true }, c.t); for (const a of ["llego", "en_viaje", "finalizado"]) await api("POST", `/api/viajes/${v.id}/avanzar`, { a }, c.t);
+  await api("POST", `/api/viajes/${v.id}/calificar`, { estrellas: 4, comentario: "Muy amable" }, p.t);
+  const f = (await api("GET", "/api/taxistas/" + c.id)).d; assert.deepEqual(f.reparto, [0, 1, 0, 0, 0]); assert.equal(f.resenas[0].comentario, "Muy amable");
+  await api("DELETE", "/api/admin/taxistas/" + c.id, null, admin);
+});
+
 test("una reserva se convierte en pedido a su hora y se puede cancelar", async () => {
   const p = await pasajero(), otro = await pasajero(), c = await taxista({ lat: 0.3302, lng: -79.4713 });
   const mover = setInterval(() => api("POST", "/api/conductor/posicion", { lat: 0.3302, lng: -79.4713 }, c.t).catch(() => {}), 250);

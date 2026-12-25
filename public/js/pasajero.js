@@ -1,16 +1,17 @@
 // Pantalla del pasajero: pedir, seguir el taxi en el mapa, chatear, calificar, historial, taxistas y cuenta.
-import { $, $$, esc, norm, digitos, primerNombre, guardado, dinero, distTxt, minTxt, unosMin, horaTxt, fechaTxt, SERVICIOS, ETIQUETAS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, segundosA, pagoTxt, demora, cambiarTema, cartelDemo, portada, miniPuerta } from "./comun.js";
+import { $, $$, esc, norm, digitos, primerNombre, guardado, dinero, distTxt, minTxt, llegaTxt, horaTxt, fechaTxt, SERVICIOS, ETIQUETAS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, segundosA, restante, pagoTxt, demora, cambiarTema, cartelDemo, portada, placa } from "./comun.js";
 import { renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar } from "./celular.js";
 import { crearMapa } from "./mapa.js";
+import { crearHoja } from "./hoja.js";
 import { crearChat } from "./chat.js";
 
 const s = {
   cfg: null, yo: null, viaje: null, pos: null, fase: "inicio", vista: "pedir", origen: null, destino: null, cot: null, campo: "destino", q: "", hallados: [], buscando: false,
-  pago: guardado.get("pago") || "efectivo", referencia: "", nota: "", luego: false, para: "", reservas: [], preferido: null, cerca: [], cercaLista: false, taxistas: [], filtro: "todos", qt: "", lugares: [], gps: null, estrellas: 0, tags: new Set()
+  pago: guardado.get("pago") || "efectivo", referencia: "", nota: "", luego: false, para: "", reservas: [], preferido: null, cerca: { taxis: [], min: null, llegan: [] }, cercaLista: false, autos: new Map(), nAuto: 0, taxistas: [], filtro: "todos", qt: "", lugares: [], gps: null, estrellas: 0, tags: new Set()
 };
 const token = () => guardado.get("sesionPasajero")?.token;
 const api = crearApi(token, () => { if (token()) { cerrarSesion(); toast("Tu sesión terminó. Vuelve a entrar."); } });
-const hoja = $("#hoja"), pantalla = $("#pantalla"), pinCentro = $("#pinCentro");
+const hoja = crearHoja($("#hoja"), { alCambiar: () => { if (s.fase !== "mapa") pintarMapa(); } }), pantalla = $("#pantalla"), pinCentro = $("#pinCentro");
 const ACTIVOS = ["buscando", "en_camino", "llego", "en_viaje"];
 const activo = () => s.viaje && ACTIVOS.includes(s.viaje.estado);
 let m, chat, cortar;
@@ -37,7 +38,11 @@ async function buscarCerca() {
   if (document.hidden || !["inicio", "confirmar"].includes(s.fase) || activo()) return;
   const p = s.origen || s.cfg.centro;
   s.cerca = await api("GET", "/api/cerca?p=" + pTxt(p)).catch(() => s.cerca); s.cercaLista = true;
-  pintarMapa(false); const c = $("[data-cerca]"); if (c) c.innerHTML = textoCerca();
+  // Cada taxi del mapa se empareja con el más próximo de antes, para que avance en vez de saltar.
+  const libres = [...s.cerca.taxis], sig = new Map();
+  for (const [k, a] of s.autos) { let i = -1, d = 500; libres.forEach((t, j) => { const x = distancia(a, t); if (x < d) { d = x; i = j; } }); if (i >= 0) sig.set(k, libres.splice(i, 1)[0]); }
+  libres.forEach(t => sig.set("c" + ++s.nAuto, t)); s.autos = sig;
+  pintarMapa(false); refrescarVivo();
 }
 
 // ---------- Mapa ----------
@@ -48,12 +53,13 @@ function pintarMapa(encuadra = true) {
     const p = s.pos || v.pos;
     if (p) { m.auto("mio", p, { titulo: v.conductor.unidad }); ids.add("mio"); }
     const va = v.estado === "en_viaje";
-    m.ruta(va ? v.ruta : v.recogida?.linea, !va); m.pin("origen", va ? null : v.origen); m.pin("destino", va ? v.destino : null);
+    const q = faltan(), et = q && v.estado !== "llego" ? minTxt(q.seg) : "";
+    m.ruta(va ? v.ruta : v.recogida?.linea); m.pin("origen", va ? null : v.origen, { etiqueta: et }); m.pin("destino", va ? v.destino : null, { etiqueta: et });
     if (encuadra) m.encuadrar([p, va ? v.destino : v.origen]);
   } else {
-    s.cerca.forEach((c, i) => { m.auto("c" + i, c); ids.add("c" + i); });
+    s.autos.forEach((c, k) => { m.auto(k, c); ids.add(k); });
     const o = activo() ? v.origen : s.origen, d = activo() ? v.destino : f === "confirmar" ? s.destino : null;
-    m.pin("origen", f === "mapa" ? null : o, v?.estado === "buscando"); m.pin("destino", f === "mapa" ? null : d);
+    m.pin("origen", f === "mapa" ? null : o, { late: v?.estado === "buscando" }); m.pin("destino", f === "mapa" ? null : d);
     m.ruta(d && f !== "mapa" ? (activo() ? v.ruta : s.cot?.linea) : null);
     if (encuadra && f !== "mapa") m.encuadrar(d ? [o, d, ...(s.cot?.linea || [])] : [o || s.cfg.centro], d ? 16 : 15);
   }
@@ -61,14 +67,23 @@ function pintarMapa(encuadra = true) {
 }
 
 // ---------- Hoja: pedir ----------
+const enMin = n => (n === 1 ? "1 min" : `unos ${n} min`);
 const textoCerca = () => {
-  const min = s.cfg.tarifas.minimo;
-  if (!s.cercaLista) return "Buscando taxis alrededor…";
-  if (!s.cerca.length) return "Ahora no vemos taxis libres en el mapa. Pide igual y avisamos al primero que se libere.";
-  const n = s.cerca.length;
-  const desde = min == null ? "" : ` Desde ${dinero(min)}.`;
-  return (s.origen ? `El más cercano está a ${unosMin(s.cerca[0].segundos)}.` : `${n} ${n === 1 ? "taxi libre" : "taxis libres"} en Quinindé.`) + desde;
+  const { min, taxis } = s.cerca, n = taxis.length, desde = s.cfg.tarifas.minimo == null ? "" : ` Desde ${dinero(s.cfg.tarifas.minimo)}.`;
+  if (!s.cercaLista) return "Buscando taxis cerca…";
+  if (!n) return "Ahora no hay taxis libres en el mapa. Pide igual y avisamos al primero que se libere.";
+  return (s.origen ? `<b>Tu taxi llegaría en ${enMin(min)}</b>, a las ${llegaTxt(min * 60)}.` : `<b>${n} ${n === 1 ? "taxi libre" : "taxis libres"}</b>, a ${enMin(min)} del centro.`) + desde;
 };
+// Minutos que tardaría el taxi que se va a pedir: el elegido o el más cercano.
+const minutos = () => (s.preferido ? s.cerca.llegan.find(l => l.id === s.preferido.id)?.min : s.cerca.min) ?? null;
+const tituloPedido = () => {
+  const n = minutos(), quien = s.preferido ? esc(primerNombre(s.preferido.nombre)) : "";
+  if (s.luego && !quien) return `<h2>Reserva tu taxi</h2><p class="gris">Elige el día y la hora.</p>`;
+  if (n == null) return `<h2>${quien ? `Pedir a ${quien}` : "Confirma tu pedido"}</h2><p class="gris">${s.cercaLista && !quien && !s.cerca.taxis.length ? "No hay taxis libres ahora. Avisamos al primero que se libere." : "Verás en cuánto llega cuando acepte."}</p>`;
+  return `<h2>${quien ? `${quien} llega` : "Llega"} en ${enMin(n)}</h2><p class="gris">Aproximadamente a las ${llegaTxt(n * 60)}</p>`;
+};
+const VIVO = { cerca: textoCerca, titulo: tituloPedido };
+const refrescarVivo = () => $$("[data-vivo]").forEach(e => { const t = VIVO[e.dataset.vivo](); if (e.innerHTML !== t) e.innerHTML = t; });
 const IC_LUGAR = { salud: "salud", estudio: "estudio", compras: "compras", viaje: "auto", casa: "casa", trabajo: "trabajo", reciente: "reloj" };
 const filaLugar = (l, i, extra = "") => `<button class="item" data-a="elegir" data-i="${i}"><span class="ic t-${IC_LUGAR[l.tipo] || "mapa"}">${ico(IC_LUGAR[l.tipo] || "mapa")}</span><span class="crece"><b class="corta">${esc(l.nombre)}</b>${l.detalle ? `<span class="corta">${esc(l.detalle)}</span>` : ""}</span>${extra}</button>`;
 function sugeridos() {
@@ -77,24 +92,21 @@ function sugeridos() {
   const l = [y.casa && { ...y.casa, detalle: y.casa.nombre, nombre: "Casa", tipo: "casa", guardado: true }, y.trabajo && { ...y.trabajo, detalle: y.trabajo.nombre, nombre: "Trabajo", tipo: "trabajo", guardado: true }, ...rec.map(r => ({ ...r, tipo: "reciente" })), ...pop].filter(Boolean);
   return l.filter((x, i) => l.findIndex(z => z.nombre === x.nombre) === i).slice(0, 8);
 }
-const metodo = () => `<div class="seg" role="radiogroup" aria-label="Forma de pago">${[["efectivo", "Efectivo"], ["transferencia", "Transferencia"]].map(([k, t]) => `<button role="radio" aria-checked="${s.pago === k}" data-a="pago" data-v="${k}">${t}</button>`).join("")}</div>`;
-
-const filaMini = () => { const l = s.taxistas.filter(t => t.estado === "disponible").sort((a, b) => (b.estrellas || 0) - (a.estrellas || 0)).slice(0, 12); return l.length ? `<div class="pila"><h2>O elige a tu taxista</h2><div class="fichas minis">${l.map(miniPuerta).join("")}</div></div>` : ""; };
+const menu = (id, icono, rotulo, ops, v) => `<label class="menu">${ico(icono, 18)}<span>${ops.find(o => o[0] === v)[1]}</span><select data-menu="${id}" aria-label="${rotulo}">${ops.map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}</select>${ico("sigue", 14)}</label>`;
+const filaTaxista = t => { const l = s.cerca.llegan.find(x => x.id === t.id); return `<button class="item" data-a="perfil" data-id="${esc(t.id)}">${avatar(t)}<span class="crece"><b class="corta">${esc(t.nombre)}</b><span class="corta">${t.estrellas ? estrella(t.estrellas, t.opiniones) : "Nuevo"}</span></span><span class="lado"><span class="unidad">${esc(t.unidad || "s/n")}</span><span class="estado-t ${t.estado}">${l && t.estado === "disponible" ? `A ${l.min} min` : ESTADO[t.estado]}</span></span>${ico("sigue", 17)}</button>`; };
+const filaMini = () => { const min = t => s.cerca.llegan.find(x => x.id === t.id)?.min ?? 999, l = s.taxistas.filter(t => t.estado === "disponible").sort((a, b) => min(a) - min(b) || (b.estrellas || 0) - (a.estrellas || 0)).slice(0, 6); return l.length ? `<p class="rotulo-l">Taxistas disponibles. Toca uno para ver su perfil</p><div class="lista">${l.map(filaTaxista).join("")}</div>` : ""; };
 
 // Fecha y hora local en el formato que pide el campo del navegador.
 const local = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-const cuando = () => `<div class="seg" role="radiogroup" aria-label="Cuándo">${[[false, "Ahora"], [true, "Reservar"]].map(([k, t]) => `<button role="radio" aria-checked="${s.luego === k}" data-a="cuando" data-v="${k ? 1 : ""}">${t}</button>`).join("")}</div>
-  ${s.luego ? `<div class="campo"><label for="para">Día y hora en que te recogemos</label><input id="para" data-guarda="para" type="datetime-local" min="${local(Date.now() + 31 * 60000)}" max="${local(Date.now() + 30 * 86400000)}" value="${esc(s.para)}"><small>Unos 15 minutos antes buscamos el taxi más cercano. Ten el celular a mano.</small></div>` : ""}`;
+const cuando = () => (s.luego && !s.preferido ? `<div class="campo"><label for="para">Día y hora en que te recogemos</label><input id="para" data-guarda="para" type="datetime-local" min="${local(Date.now() + 31 * 60000)}" max="${local(Date.now() + 30 * 86400000)}" value="${esc(s.para)}" style="background:var(--papel)"><small>Unos 15 minutos antes buscamos el taxi más cercano. Ten el celular a mano.</small></div>` : "");
 
+// data-corte marca hasta dónde se ve la hoja minimizada ("min") y a media altura ("med").
 const FASES = {
-  inicio: () => { s.lista = sugeridos().slice(0, 5); return `<div class="pila-l">
-    ${portada(s.yo ? `${esc(primerNombre(s.yo.nombre))}, ¿a dónde vas?` : "¿A dónde te llevamos?", `<span data-cerca>${textoCerca()}</span>`, { clase: "borde" })}
-    <div class="pila">
-      <button class="buscador" data-a="buscar" data-campo="destino">${ico("buscar")}Escribe tu destino</button>
-      <div class="fichas">${s.lista.map((l, i) => `<button class="ficha" data-a="elegir" data-i="${i}"><span class="t-${IC_LUGAR[l.tipo] || "mapa"}">${ico(IC_LUGAR[l.tipo] || "mapa", 18)}</span>${esc(l.nombre)}</button>`).join("")}</div></div>
-    <div class="pila"><button class="btn pri alto ancho" data-a="cercano">${ico("auto", 24)}Pedir el taxi más cercano</button></div>
-    <section id="miniT">${filaMini()}</section>
-  </div>`; },
+  inicio: () => { s.lista = sugeridos().slice(0, 6); return `<div class="pila">
+    <div class="pila" data-corte="min" style="gap:9px"><button class="buscador grande" data-a="buscar" data-campo="destino">${ico("buscar")}¿A dónde vas?</button><p class="chico" data-vivo="cerca" style="padding-inline:4px">${textoCerca()}</p></div>
+    <div class="fichas">${s.lista.map((l, i) => `<button class="ficha" data-a="elegir" data-i="${i}"><span class="t-${IC_LUGAR[l.tipo] || "mapa"}">${ico(IC_LUGAR[l.tipo] || "mapa", 17)}</span>${esc(l.nombre)}</button>`).join("")}</div>
+    <button class="btn pri alto ancho" data-a="cercano" data-corte="med">Pedir taxi ahora</button>
+    <section id="miniT" style="padding-top:8px">${filaMini()}</section></div>`; },
 
   buscar: () => `<div class="pila"><div class="fila"><button class="redondo plano" data-a="volver" aria-label="Volver">${ico("atras")}</button>
       <label class="buscador crece">${ico("buscar")}<span class="solo-lector">${s.campo === "destino" ? "Destino" : "Punto de recogida"}</span><input id="q" type="search" value="${esc(s.q)}" placeholder="${{ destino: "¿A dónde vas?", origen: "¿Dónde te recogemos?", casa: "Dirección de tu casa", trabajo: "Dirección de tu trabajo" }[s.campo]}" autocomplete="off" enterkeyhint="search"></label></div>
@@ -104,39 +116,41 @@ const FASES = {
       <div class="fila"><button class="btn" data-a="volver">Volver</button><button class="btn pri crece" data-a="fijar">Usar este punto</button></div></div>`,
 
   confirmar: () => {
-    const c = s.cot, t = s.cfg.tarifas;
+    const c = s.cot, t = s.cfg.tarifas, viaje = c ? `Viaje de ${distTxt(c.metros)}, unos ${minTxt(c.segundos)}. ` : "";
     return `<div class="pila">
-      <div class="fila"><button class="redondo plano" data-a="volver" aria-label="Volver">${ico("atras")}</button><h2 class="crece">${s.preferido ? `Pedir a ${esc(primerNombre(s.preferido.nombre))}${s.preferido.unidad ? `, unidad ${esc(s.preferido.unidad)}` : ""}` : "Confirma tu pedido"}</h2></div>
-      <div class="tramo"><button data-a="buscar" data-campo="origen"><i></i><span class="crece"><small>Te recogemos en</small><b class="corta">${esc(s.origen?.nombre || "Elige el punto de recogida")}</b></span></button>
-        <button data-a="buscar" data-campo="destino"><i></i><span class="crece"><small>Destino</small><b class="corta">${esc(s.destino?.nombre || "Se lo digo al conductor")}</b></span></button></div>
-      <div class="campo"><label for="ref">Referencia para encontrarte</label><input id="ref" data-guarda="referencia" maxlength="140" value="${esc(s.referencia)}" placeholder="Casa verde, junto a la tienda" autocomplete="off"></div>
-      ${!t.mostrar ? `<p class="nota convenir">${ico("dinero")}<span><b>El valor lo acuerdas con el conductor</b>${c ? `<span>Son ${distTxt(c.metros)}, unos ${minTxt(c.segundos)} de viaje.</span>` : ""}</span></p>` : `<div class="precio">${s.destino ? (c?.precio ? `<b>${dinero(c.precio.valor)}</b><span class="gris">aproximado, ${distTxt(c.metros)} en ${minTxt(c.segundos)}</span>` : `<span class="gris">Calculando el precio…</span>`) : `<b>${dinero(t.minimo)}</b><span class="gris">carrera mínima, según la distancia</span>`}</div>
-      <p class="gris chico">${t.noche ? "Rige la tarifa nocturna. " : ""}El valor final lo confirma el conductor.${t.calculoEjemplo ? " Tarifa de ejemplo: la cooperativa aún no la ha confirmado." : ""}</p>`}
-      ${metodo()}${s.preferido ? "" : cuando()}
-      <button class="btn pri alto ancho" data-a="pedir" ${t.mostrar && s.destino && !c ? "disabled" : ""}>${s.luego && !s.preferido ? "Reservar taxi" : "Pedir taxi"}</button></div>`;
+      <div class="fila" data-corte="min"><button class="redondo plano" data-a="volver" aria-label="Volver">${ico("atras", 19)}</button><div class="crece" data-vivo="titulo">${tituloPedido()}</div>${s.preferido ? `<button data-a="perfil" data-id="${esc(s.preferido.id)}" aria-label="Ver el perfil de ${esc(s.preferido.nombre)}">${avatar(s.preferido)}</button>` : ""}</div>
+      <div class="tramo"><button data-a="buscar" data-campo="origen"><i></i><span class="crece"><small>Te recogemos en</small><b class="corta">${esc(s.origen?.nombre || "Elige el punto de recogida")}</b></span>${ico("sigue", 16)}</button>
+        <button data-a="buscar" data-campo="destino"><i class="fin"></i><span class="crece"><small>Destino</small><b class="corta">${esc(s.destino?.nombre || "Se lo digo al conductor")}</b></span>${ico("sigue", 16)}</button>
+        <label><i class="nota-i">${ico("editar", 16)}</i><input id="ref" data-guarda="referencia" maxlength="140" value="${esc(s.referencia)}" placeholder="Referencia: casa verde, junto a la tienda" aria-label="Referencia para encontrarte" autocomplete="off"></label></div>
+      <div class="menus">${menu("pago", "dinero", "Forma de pago", [["efectivo", "Efectivo"], ["transferencia", "Transferencia"]], s.pago)}${s.preferido ? "" : menu("cuando", "reloj", "Cuándo", [["", "Ahora"], ["1", "Reservar"]], s.luego ? "1" : "")}</div>
+      ${cuando()}
+      ${!t.mostrar ? `<p class="gris chico" style="padding-inline:4px">${viaje}El valor lo acuerdas con el conductor antes de salir.</p>` : `<div style="padding-inline:4px"><div class="precio">${s.destino ? (c?.precio ? `<b>${dinero(c.precio.valor)}</b><span class="gris">aproximado, ${distTxt(c.metros)} en ${minTxt(c.segundos)}</span>` : `<span class="gris">Calculando el precio…</span>`) : `<b>${dinero(t.minimo)}</b><span class="gris">carrera mínima, según la distancia</span>`}</div>
+      <p class="gris chico">${t.noche ? "Rige la tarifa nocturna. " : ""}El valor final lo confirma el conductor.${t.calculoEjemplo ? " Tarifa de ejemplo: la cooperativa aún no la ha confirmado." : ""}</p></div>`}
+      <button class="btn pri alto ancho" data-a="pedir" ${t.mostrar && s.destino && !c ? "disabled" : ""}>${s.luego && !s.preferido ? "Reservar taxi" : s.preferido ? `Pedir a ${esc(primerNombre(s.preferido.nombre))}` : "Pedir taxi"}</button></div>`;
   },
 
-  buscando: () => { const v = s.viaje; return `<div class="pila-l"><div class="cuadros corre" aria-hidden="true"></div>
-      <div class="pila" style="gap:4px" aria-live="polite"><h1>${v.preferido ? "Esperando su respuesta" : "Buscando el taxi más cercano"}</h1>
-      <p class="gris">${v.oferta ? `Le avisamos a ${esc(v.oferta.nombre)}${v.oferta.unidad ? `, unidad ${esc(v.oferta.unidad)}` : ""}, a ${distTxt(v.oferta.metros * 1.35)} de ti.` : v.reintento ? "El conductor no pudo ir. Ya buscamos otro para ti." : "Avisaremos al primero que se libere."}</p></div>
-      ${tramoFijo(v)}${tarjetaAvisos("Te decimos cuando un taxi acepte y cuando llegue, aunque salgas de la aplicación.")}<button class="btn ancho" data-a="cancelar">Cancelar pedido</button></div>`; },
+  buscando: () => { const v = s.viaje, o = v.oferta; return `<div class="pila">
+      <div class="pila" data-corte="min" style="gap:10px" aria-live="polite"><h2>${v.preferido ? "Esperando su respuesta" : o ? `Avisamos a ${esc(o.nombre)}` : "Buscando el taxi más cercano"}</h2><div class="avance busca" aria-hidden="true"><i></i></div>
+      <p class="gris chico">${o ? `Si acepta, llega en ${enMin(Math.ceil(o.segundos / 60))}, a las ${llegaTxt(o.segundos)}.` : v.reintento ? "El conductor no pudo ir. Ya buscamos otro para ti." : "Avisaremos al primero que se libere."}</p></div>
+      <div class="pila" data-corte="med">${o ? puerta(o, { nota: `A ${distTxt(o.metros * 1.35)} de ti` }) : ""}<button class="btn ancho" data-a="cancelar">Cancelar pedido</button></div>
+      ${tramoFijo(v)}${tarjetaAvisos("Te decimos cuando un taxi acepte y cuando llegue, aunque salgas de la aplicación.")}</div>`; },
 
   viaje: () => { const v = s.viaje, c = v.conductor, n = chat.sinLeer(v); return `<div class="pila">
-      <div aria-live="polite"><h1 id="titular">${titular()}</h1><p class="gris" id="subtitular">${subtitular()}</p></div>
-      ${puerta(c)}
+      <div class="pila" data-corte="min" id="llegada" style="gap:10px">${llegada()}</div>
+      <div class="pila" data-corte="med">${puerta(c)}
       <div class="acciones">
         <button class="accion" data-a="chat">${ico("chat")}Chat${n ? `<span class="globo" aria-label="${n} sin leer">${n}</span>` : ""}</button>
         <a class="accion" href="tel:+${digitos(c.telefono)}">${ico("tel")}Llamar</a>
         <button class="accion" data-a="compartir">${ico("compartir")}Compartir</button>
-        <button class="accion rojo" data-a="ayuda">${ico("ayuda")}Ayuda</button></div>
+        <button class="accion rojo" data-a="ayuda">${ico("ayuda")}Ayuda</button></div></div>
       ${tramoFijo(v)}
-      <div class="fila" style="justify-content:space-between"><span>${v.precio ? `<b>${dinero(v.precio.valor)}</b> <span class="gris">aprox., ${v.pago}</span>` : `<b>Valor a convenir</b><span class="gris">, ${v.pago}</span>`}</span>${v.estado !== "en_viaje" ? `<button class="enlace rojo" data-a="cancelar">Cancelar viaje</button>` : ""}</div></div>`; },
+      <div class="fila" style="justify-content:space-between;padding-inline:4px"><span>${v.precio ? `<b>${dinero(v.precio.valor)}</b> <span class="gris">aprox., ${v.pago}</span>` : `<b>Valor a convenir</b><span class="gris">, ${v.pago}</span>`}</span>${v.estado !== "en_viaje" ? `<button class="enlace rojo" data-a="cancelar">Cancelar viaje</button>` : ""}</div></div>`; },
 
   calificar: () => { const v = s.viaje; return `<div class="pila-l">
       <div class="pila" style="gap:4px;text-align:center">${v.precioFinal == null ? `<h1>Llegaste</h1><p class="gris">Gracias por viajar con Los Jardines.</p>` : `<p class="gris">Llegaste. Pagaste ${pagoTxt(v.pago)}</p><p style="font-size:2.6rem;font-weight:700;line-height:1.1" class="num">${dinero(v.precioFinal)}</p>`}</div>
-      <div class="pila" style="text-align:center"><h2>¿Cómo te fue con ${esc(primerNombre(v.conductor.nombre))}?</h2>${estrellasHtml(s.estrellas)}
+      <div class="pila" style="text-align:center;justify-items:center">${avatar(v.conductor, "g")}<h2>¿Cómo te fue con ${esc(primerNombre(v.conductor.nombre))}?</h2>${estrellasHtml(s.estrellas)}
       ${s.estrellas ? `<div class="fichas dobla" style="justify-content:center">${Object.entries(ETIQUETAS).map(([k, t]) => `<button class="ficha" aria-pressed="${s.tags.has(k)}" data-a="tag" data-v="${k}">${t}</button>`).join("")}</div>
-      <div class="campo" style="text-align:left"><label for="com">Comentario (opcional)</label><textarea id="com" maxlength="300" placeholder="Lo verán otros pasajeros con tu primer nombre"></textarea></div>` : ""}</div>
+      <div class="campo" style="text-align:left;width:100%"><label for="com">Comentario (opcional)</label><textarea id="com" maxlength="300" placeholder="Lo verán otros pasajeros con tu primer nombre"></textarea></div>` : ""}</div>
       <div class="pila">${s.estrellas ? `<button class="btn pri alto ancho" data-a="calificar">Enviar calificación</button>` : ""}
       ${s.yo && !s.yo.favoritos.includes(v.conductor.id) ? `<button class="btn ancho" data-a="favorito" data-id="${esc(v.conductor.id)}">${ico("corazon", 18)}Guardar en mis taxistas</button>` : ""}
       <button class="btn ancho" data-a="terminar">${s.estrellas ? "Omitir" : "Ahora no"}</button></div></div>`; },
@@ -146,20 +160,20 @@ const FASES = {
       ${c.telefono ? `<a class="btn ancho" href="tel:+${digitos(c.telefono)}">${ico("tel", 18)}Llamar a la central</a>` : ""}<button class="btn ancho" data-a="terminar">Volver al inicio</button></div></div>`; }
 };
 const estrellasHtml = n => `<div class="estrellas" role="group" aria-label="Calificación">${[1, 2, 3, 4, 5].map(i => `<button class="${i <= n ? "on" : ""}" data-a="estrella" data-n="${i}" aria-label="${i} ${i === 1 ? "estrella" : "estrellas"}" aria-pressed="${i === n}">${ico("estrella")}</button>`).join("")}</div>`;
-const tramoFijo = v => `<div class="tramo" style="padding:10px 14px"><p class="fila"><i></i><span class="crece">${esc(v.origen?.nombre || "")}${v.origen?.referencia ? `<small>${esc(v.origen.referencia)}</small>` : ""}</span></p>${v.destino ? `<p class="fila" style="margin-top:8px"><i style="border-radius:2px;background:var(--rojo)"></i><span class="crece">${esc(v.destino.nombre)}</span></p>` : ""}</div>`;
+const tramoFijo = v => `<div class="tramo"><p><i></i><span class="crece">${esc(v.origen?.nombre || "")}${v.origen?.referencia ? `<small>${esc(v.origen.referencia)}</small>` : ""}</span></p>${v.destino ? `<p><i class="fin"></i><span class="crece">${esc(v.destino.nombre)}</span></p>` : ""}</div>`;
 
-function falta() { const v = s.viaje, p = s.pos || v.pos, a = v.estado === "en_viaje" ? v.destino : v.origen; return p && a ? distancia(p, a) : null; }
-function titular() {
-  const v = s.viaje, f = falta();
-  if (v.estado === "llego") return "Tu taxi ya está afuera";
-  if (v.estado === "en_viaje") return f != null ? (f < 60 ? "Estás llegando" : `Llegas en ${minTxt(segundosA(f))}`) : "Buen viaje";
-  return f == null ? "Tu taxi va en camino" : f < 80 ? "Tu taxi está llegando" : `Tu taxi llega en ${minTxt(segundosA(f))}`;
+// Lo que le falta al taxi por las calles. Si todavía no hay ruta, se calcula en línea recta con un margen.
+function faltan() {
+  const v = s.viaje, va = v.estado === "en_viaje", p = s.pos || v.pos, a = va ? v.destino : v.origen; if (!p || !a) return null;
+  const l = va ? v.ruta : v.recogida?.linea, seg = va ? v.segundos : v.recogida?.segundos, m = l && restante(l, p), total = l?.length ? restante(l, { lat: l[0][0], lng: l[0][1] }) : 0;
+  if (m == null) { const d = distancia(p, a); return { m: d * 1.35, seg: segundosA(d), hecho: 0 }; }
+  return { m, seg: seg && total > 50 ? m * seg / total : m / (22 / 3.6), hecho: total ? Math.max(0, 1 - m / total) : 0 };
 }
-function subtitular() {
-  const v = s.viaje, f = falta();
-  if (v.estado === "llego") return "Revisa que el número de unidad y la placa coincidan antes de subir.";
-  if (v.estado === "en_viaje") return v.destino ? `Vas hacia ${esc(v.destino.nombre)}.` : "Dile al conductor a dónde vas.";
-  return f == null ? "Te avisamos cuando llegue." : `Está a ${distTxt(f * 1.35)}. Búscalo por el número de la puerta.`;
+function llegada() {
+  const v = s.viaje, va = v.estado === "en_viaje", f = v.estado === "llego" ? null : faltan(), cerca = f && f.m < 80, u = v.conductor.unidad ? `Unidad ${esc(v.conductor.unidad)}` : "Tu taxi";
+  const t = v.estado === "llego" ? "Tu taxi está afuera" : !f ? (va ? "Buen viaje" : "Tu taxi va en camino") : cerca ? (va ? "Estás llegando" : "Tu taxi está llegando") : `Llega${va ? "s" : ""} en ${minTxt(f.seg)}`;
+  const x = v.estado === "llego" ? `Comprueba la unidad${v.conductor.unidad ? ` ${esc(v.conductor.unidad)}` : ""}${v.conductor.placa ? ` y la placa <span style="white-space:nowrap">${esc(v.conductor.placa)}</span>` : ""} antes de subir.` : va ? (v.destino ? `Vas hacia ${esc(v.destino.nombre)}` : "Dile al conductor a dónde vas.") : f ? `${u}, a ${distTxt(f.m)} de ti` : "Te avisamos cuando llegue.";
+  return `<div class="llegada"><div class="crece"><h1 aria-live="polite">${t}</h1><p class="gris">${x}</p></div>${f && !cerca ? `<p class="hora">A las<b>${llegaTxt(f.seg)}</b></p>` : ""}</div>${f ? `<div class="avance" aria-hidden="true"><i style="width:${Math.round(4 + f.hecho * 96)}%"></i></div>` : ""}`;
 }
 
 function resultados() {
@@ -186,11 +200,9 @@ const buscarLejos = demora(async () => {
 function pintar({ encuadra = true } = {}) {
   if (activo()) s.fase = s.viaje.estado === "buscando" ? "buscando" : "viaje";
   const enPedir = s.vista === "pedir", com = $("#com")?.value;
-  hoja.hidden = !enPedir; pantalla.hidden = enPedir;
-  document.body.classList.toggle("sin-barra", enPedir && s.fase !== "inicio");
-  hoja.classList.toggle("alta", s.fase === "buscar");
-  hoja.innerHTML = FASES[s.fase](); hoja.scrollTop = 0; if (com && $("#com")) $("#com").value = com;
-  document.documentElement.style.setProperty("--mapa-abajo", innerWidth < 900 && enPedir ? hoja.offsetHeight + (document.body.classList.contains("sin-barra") ? 0 : 62) + 3 + "px" : "0px");
+  hoja.el.hidden = !enPedir; pantalla.hidden = enPedir;
+  document.body.classList.toggle("sin-barra", enPedir && s.fase !== "inicio"); hoja.el.classList.toggle("alta", s.fase === "buscar");
+  hoja.pintar(FASES[s.fase](), s.fase === "viaje" ? s.viaje.estado : s.fase); if (com && $("#com")) $("#com").value = com;
   if (m) pintarMapa(encuadra);
   $("#pestanas").innerHTML = [["pedir", "Pedir", "auto"], ["taxistas", "Taxistas", "personas"], ["viajes", "Viajes", "reloj"], ["cuenta", "Cuenta", "usuario"]].map(([k, t, i]) => `<a href="#${k}" ${k === s.vista || (k === "cuenta" && s.vista === "cooperativa") ? 'aria-current="page"' : ""}>${ico(i, 23)}${t}</a>`).join("");
 }
@@ -215,7 +227,7 @@ function ponerViaje(v, { silencio } = {}) {
 }
 function alAviso(e) {
   if (e.tipo === "viaje") ponerViaje(e.viaje);
-  else if (e.tipo === "posicion" && activo()) { s.pos = e.pos; pintarMapa(false); const t = $("#titular"); if (t) { t.textContent = titular(); $("#subtitular").innerHTML = subtitular(); } }
+  else if (e.tipo === "posicion" && activo()) { s.pos = e.pos; pintarMapa(false); const l = $("#llegada"); if (l) l.innerHTML = llegada(); }
   else if (["mensaje", "leido", "escribiendo"].includes(e.tipo)) { if (chat.al(e, s.viaje) && !chat.abierto()) toast(`${primerNombre(s.viaje.conductor.nombre)}: ${e.m.texto}`); if (s.fase === "viaje" && e.tipo === "mensaje" && s.vista === "pedir") pintar({ encuadra: false }); }
   else if (e.tipo === "reservas") sincronizar();
   else if (e.tipo === "directorio") traerTaxistas(); else if (e.tipo === "config") api("GET", "/api/config").then(c => { s.cfg = c; });
@@ -275,12 +287,12 @@ const deTaxistas = () => {
 };
 function pintarTaxistas() {
   const c = $("#listaT"); if (!c) return; const l = deTaxistas();
-  c.innerHTML = l.map(t => `<button class="item" data-a="perfil" data-id="${esc(t.id)}">${avatar(t)}<span class="crece"><b class="corta">${esc(t.nombre)}</b><span>${t.unidad ? `Unidad ${esc(t.unidad)}` : "Sin unidad"}${t.modelo ? `, ${esc(t.modelo)}` : ""}</span></span><span class="lado"><span class="estado-t ${t.estado}">${ESTADO[t.estado]}</span><span class="chico">${t.estrellas ? estrella(t.estrellas) : ""}</span></span></button>`).join("")
+  c.innerHTML = l.map(filaTaxista).join("")
     || `<div class="vacio">${s.taxistas.length ? `<b>${s.filtro === "favoritos" ? "Aún no guardas taxistas" : "Nadie coincide"}</b>${s.filtro === "favoritos" ? "Toca el corazón en el perfil de un taxista para tenerlo aquí." : "Prueba con otro nombre o quita el filtro."}` : "<b>Todavía no hay taxistas</b>Aparecerán cuando la cooperativa los agregue."}</div>`;
 }
 const VISTAS = {
   taxistas() {
-    pantalla.innerHTML = `<div class="pila">${portada("Nuestros taxistas", "Mira su perfil y pide al que prefieras.")}${guardado.get("adminToken") ? `<a class="btn ancho" href="/panel">${ico("ayuda", 19)}Administrar taxistas</a>` : ""}<label class="buscador" style="background:var(--papel);box-shadow:inset 0 0 0 1.5px var(--linea)">${ico("buscar")}<span class="solo-lector">Buscar</span><input id="qt" type="search" placeholder="Nombre o número de unidad" value="${esc(s.qt)}" autocomplete="off"></label>
+    pantalla.innerHTML = `<div class="pila">${portada("Taxistas", "Mira su perfil, sus reseñas y pide al que prefieras.")}${guardado.get("adminToken") ? `<a class="btn ancho" href="/panel">${ico("ayuda", 19)}Administrar taxistas</a>` : ""}<label class="buscador">${ico("buscar")}<span class="solo-lector">Buscar</span><input id="qt" type="search" placeholder="Nombre o número de unidad" value="${esc(s.qt)}" autocomplete="off"></label>
       <div class="fichas" role="radiogroup" aria-label="Filtro">${[["todos", "Todos"], ["disponible", "Disponibles"], ["favoritos", "Mis taxistas"]].map(([k, t]) => `<button class="ficha" role="radio" aria-checked="${s.filtro === k}" data-a="filtro" data-v="${k}">${t}</button>`).join("")}</div>
       <div class="lista" id="listaT"></div></div>`; pintarTaxistas(); traerTaxistas();
   },
@@ -300,12 +312,12 @@ const VISTAS = {
       : `<div class="pila">${portada("Tu cuenta", "Guarda tu casa, tus viajes y tus taxistas de confianza.")}<button class="btn pri alto ancho" data-a="entrar">Entrar o crear cuenta</button></div>`}
       <div class="lista">${y ? fila("nombre", "editar", "Cambiar mi nombre") + fila("clave", "llave", "Cambiar mi contraseña") : ""}<a class="item" href="#cooperativa"><span class="ic t-edificio">${ico("edificio")}</span><span class="crece"><b>Conoce la cooperativa</b><span>Fotos, central y tarifas</span></span>${ico("sigue", 18)}</a>${fila("invitar", "compartir", "Invita a alguien", "Envía la aplicación por WhatsApp")}${fila("tema", "luna", "Tema claro u oscuro")}</div>
       ${y ? tarjetaAvisos("Te decimos cuando tu taxi llegue o te escriban, aunque el celular esté bloqueado.") : ""}
-      <section class="pila"><h2>Para la cooperativa</h2><div class="lista"><a class="item" href="/conductor"><span class="ic t-auto">${ico("auto")}</span><span class="crece"><b>Soy taxista</b><span>Recibe pedidos y cambia tu estado</span></span>${ico("sigue", 18)}</a><a class="item" href="/panel"><span class="ic t-ayuda">${ico("ayuda")}</span><span class="crece"><b>Modo administrador</b><span>Agrega taxistas, mira los viajes y las tarifas</span></span>${ico("sigue", 18)}</a></div></section>
+      <section><p class="rotulo-l">Para la cooperativa</p><div class="lista"><a class="item" href="/conductor"><span class="ic t-auto">${ico("auto")}</span><span class="crece"><b>Soy taxista</b><span>Recibe pedidos y cambia tu estado</span></span>${ico("sigue", 18)}</a><a class="item" href="/panel"><span class="ic t-ayuda">${ico("ayuda")}</span><span class="crece"><b>Modo administrador</b><span>Agrega taxistas, mira los viajes y las tarifas</span></span>${ico("sigue", 18)}</a></div></section>
       ${y ? `<div class="fila" style="justify-content:space-between"><button class="enlace" data-a="salir">Cerrar sesión</button><button class="enlace rojo" data-a="borrar">Borrar mi cuenta</button></div>` : ""}</div>`;
   },
   cooperativa() {
     const t = s.cfg.tarifas, c = s.cfg.central, wa = digitos(c.whatsapp);
-    pantalla.innerHTML = `<div class="pila-l"><div class="fila"><a class="redondo plano" href="#cuenta" aria-label="Volver">${ico("atras")}</a><h1>Cooperativa Los Jardines</h1></div>
+    pantalla.innerHTML = `<div class="pila-l"><div class="fila"><a class="redondo plano" href="#cuenta" aria-label="Volver">${ico("atras")}</a><h1>Cooperativa</h1></div>
       <figure class="foto"><img src="img/flota.jpg" alt="Caravana de taxis amarillos de la cooperativa por la avenida principal de Quinindé" width="720" height="960" style="aspect-ratio:4/3;object-fit:cover;object-position:50% 72%"></figure>
       <p>Somos la Cooperativa en Taxi Los Jardines, de Quinindé, en la provincia de Esmeraldas. Nuestros socios recorren la ciudad en taxis amarillos y trabajan bajo un mismo lema: Unidos Venceremos.</p>
       ${!t.mostrar ? `<section class="bloque pila"><h2>Tarifas</h2><p>El valor de cada carrera se acuerda con el conductor antes de salir, según la distancia y la hora.</p></section>` : `<section class="bloque pila"><h2>Tarifas aproximadas</h2>${t.ejemplo ? `<p class="nota azul">Valores de ejemplo: la cooperativa aún no los ha confirmado.</p>` : ""}
@@ -323,16 +335,20 @@ async function verPerfil(id) {
   const t = await api("GET", "/api/taxistas/" + id).catch(e => { toast(e.message); return null; }); if (!t) return;
   const fav = () => s.yo?.favoritos.includes(id), anios = t.desde ? new Date().getFullYear() - t.desde : 0, tags = Object.entries(t.etiquetas).filter(([k, n]) => ETIQUETAS[k] && n > 0).sort((a, b) => b[1] - a[1]);
   const puede = t.estado === "disponible" && t.enApp && !activo();
-  const d = ventana(`${puerta(t)}
-    <div class="fila" style="justify-content:space-between"><span class="estado-t ${t.estado}">${ESTADO[t.estado]}</span><button class="redondo plano ${fav() ? "on" : ""}" data-fav aria-label="Guardar en mis taxistas" aria-pressed="${!!fav()}">${ico("corazon")}</button></div>
-    <div class="cifras"><div><b>${t.estrellas ? String(t.estrellas).replace(".", ",") : "Nuevo"}</b><span>${t.opiniones ? `${t.opiniones} ${t.opiniones === 1 ? "opinión" : "opiniones"}` : "sin opiniones"}</span></div><div><b>${t.viajes}</b><span>${t.viajes === 1 ? "viaje" : "viajes"}</span></div>${t.desde ? `<div><b>${anios < 1 ? "Nuevo" : anios}</b><span>${anios < 1 ? "socio" : anios === 1 ? "año de socio" : "años de socio"}</span></div>` : ""}</div>
+  const total = t.reparto.reduce((a, b) => a + b, 0), llega = s.cerca.llegan.find(l => l.id === id)?.min, mio = activo() && s.viaje.conductor?.id === id, dato = (b, x) => `<div><b>${b}</b><span>${x}</span></div>`;
+  const cinco = n => `<span class="cinco" role="img" aria-label="${n} de 5 estrellas">${[1, 2, 3, 4, 5].map(i => `<span class="${i <= n ? "on" : ""}">${ico("estrella", 13)}</span>`).join("")}</span>`;
+  const d = ventana(`<div class="perfil">${avatar(t, "gg")}<h2>${esc(t.nombre)}</h2><p class="gris">${esc([t.modelo, t.color].filter(Boolean).join(", ")) || "Taxi amarillo"}</p><div class="fila">${t.unidad ? `<span class="unidad">${esc(t.unidad)}</span>` : ""}${placa(t.placa)}<span class="estado-t ${t.estado}">${ESTADO[t.estado]}</span></div></div>
+    <div class="cifras">${dato(t.estrellas ? String(t.estrellas).replace(".", ",") : "Nuevo", t.opiniones ? `${t.opiniones} ${t.opiniones === 1 ? "opinión" : "opiniones"}` : "sin opiniones")}${dato(t.viajes, t.viajes === 1 ? "viaje" : "viajes")}${puede && llega ? dato(`${llega} min`, "para llegar") : t.desde ? dato(anios < 1 ? "Nuevo" : anios, anios < 1 ? "socio" : anios === 1 ? "año de socio" : "años de socio") : ""}</div>
+    <div class="acciones"><a class="accion" href="tel:+${digitos(t.telefono)}">${ico("tel")}Llamar</a><a class="accion" href="https://wa.me/${digitos(t.telefono)}?text=${encodeURIComponent(`Hola ${primerNombre(t.nombre)}, te escribo desde la aplicación de Taxis Los Jardines. Necesito un taxi en: `)}" target="_blank" rel="noopener">${ico("wa")}WhatsApp</a><button class="accion ${fav() ? "on" : ""}" data-fav aria-pressed="${!!fav()}">${ico("corazon")}Guardar</button></div>
+    ${puede || mio ? "" : `<p class="gris">${t.estado === "carrera" ? "Está en una carrera. Escríbele para el siguiente viaje." : t.estado === "disponible" ? "Está disponible, pero sin la aplicación abierta. Llámalo o escríbele." : "Ahora no está trabajando. Puede que no responda."}</p>`}
     ${t.bio ? `<p>${esc(t.bio)}</p>` : ""}${t.horario ? `<p class="fila">${ico("reloj", 19)}${esc(t.horario)}</p>` : ""}
     ${t.servicios.length ? `<ul class="fichas dobla">${t.servicios.map(x => `<li class="ficha">${SERVICIOS[x]}</li>`).join("")}</ul>` : ""}
-    ${puede ? `<button class="btn pri alto ancho" data-pedirle>Pedir a ${esc(primerNombre(t.nombre))}</button>` : `<p class="gris">${t.estado === "carrera" ? "Está en una carrera. Escríbele para el siguiente viaje." : t.estado === "disponible" ? "Está disponible, pero sin la aplicación abierta. Llámalo o escríbele." : "Ahora no está trabajando. Puede que no responda."}</p>`}
-    <div class="acciones"><a class="accion" href="tel:+${digitos(t.telefono)}">${ico("tel")}Llamar</a><a class="accion" href="https://wa.me/${digitos(t.telefono)}?text=${encodeURIComponent(`Hola ${primerNombre(t.nombre)}, te escribo desde la aplicación de Taxis Los Jardines. Necesito un taxi en: `)}" target="_blank" rel="noopener">${ico("wa")}WhatsApp</a></div>
-    ${tags.length || t.resenas.length ? `<section class="pila"><h3>Lo que dicen los pasajeros</h3>${tags.length ? `<p class="gris">${tags.slice(0, 4).map(([k, n]) => `${ETIQUETAS[k]} (${n})`).join(", ")}</p>` : ""}${t.resenas.map(r => `<div class="nota"><div class="fila" style="justify-content:space-between"><b>${esc(r.nombre)}</b>${estrella(r.estrellas)}</div><p>${esc(r.comentario)}</p></div>`).join("")}</section>` : ""}`, { titulo: "Perfil del taxista" });
+    <section class="pila"><h2>Reseñas</h2>${t.estrellas ? `<div class="notas"><div><b class="gran">${String(t.estrellas).replace(".", ",")}</b><span class="gris chico">de 5</span></div>${total ? `<div class="barras" aria-label="Reparto de las últimas calificaciones">${t.reparto.map((n, i) => `<div>${5 - i}<span><i style="width:${Math.round(n / total * 100)}%"></i></span></div>`).join("")}</div>` : ""}</div>` : ""}
+      ${tags.length ? `<p class="gris chico">${tags.slice(0, 4).map(([k, n]) => `${ETIQUETAS[k]} (${n})`).join(", ")}</p>` : ""}
+      ${t.resenas.map(x => `<article class="resena"><div class="fila" style="justify-content:space-between"><b>${esc(x.nombre)}</b><span class="gris chico">${fechaTxt(x.t)}</span></div>${cinco(x.estrellas)}<p>${esc(x.comentario)}</p></article>`).join("") || `<p class="gris">${t.opiniones ? "Todavía nadie ha dejado un comentario escrito." : "Todavía no tiene reseñas. Aparecerán cuando los pasajeros califiquen sus viajes."}</p>`}</section>
+    ${puede ? `<div class="pie-fijo"><button class="btn pri alto ancho" data-pedirle>Pedir a ${esc(primerNombre(t.nombre))}</button></div>` : ""}`, { titulo: "Perfil del taxista" });
   $("[data-fav]", d).onclick = async e => { const b = e.currentTarget; await favorito(id, b); b.classList.toggle("on", !!fav()); b.setAttribute("aria-pressed", !!fav()); };
-  const p = $("[data-pedirle]", d); if (p) p.onclick = () => { d.close(); s.preferido = { id, nombre: t.nombre, unidad: t.unidad }; empezar(); };
+  const p = $("[data-pedirle]", d); if (p) p.onclick = () => { d.close(); $$("dialog[open]").forEach(x => x.close()); s.preferido = { id, nombre: t.nombre, unidad: t.unidad, foto: t.foto }; empezar(); };
 }
 async function favorito(id, b) {
   if (!s.yo && !(await entrar("Crea tu cuenta para guardar a tus taxistas de confianza."))) return;
@@ -363,7 +379,7 @@ function elegirLugar(l) {
   if (s.campo === "origen") buscarCerca();
   empezar();
 }
-const nombrarCentro = demora(async () => { if (s.fase !== "mapa") return; const c = m.map.getCenter(), p = { lat: c.lat, lng: c.lng }; s.centro = p; const n = await nombrar(p); if (s.centro === p) { s.centroNombre = n; const e = $("#puntoTxt"); if (e) e.textContent = n === "Punto en el mapa" ? "Mueve el mapa hasta que el pin quede en el lugar." : `Cerca de ${n}`; } }, 350);
+const nombrarCentro = demora(async () => { if (s.fase !== "mapa") return; const p = m.centro(); s.centro = p; const n = await nombrar(p); if (s.centro === p) { s.centroNombre = n; const e = $("#puntoTxt"); if (e) e.textContent = n === "Punto en el mapa" ? "Mueve el mapa hasta que el pin quede en el lugar." : `Cerca de ${n}`; } }, 350);
 
 function compartirViaje(v, telefono = "") {
   const enlace = `${location.origin}/#seguir/${v.compartir}`, c = v.conductor;
@@ -372,16 +388,15 @@ function compartirViaje(v, telefono = "") {
 }
 
 const A = {
-  async ubicame(_, b) { b.disabled = true; const bien = await ubicarme(); b.disabled = false; if (bien && s.fase === "mapa") { m.map.setView([s.gps.lat, s.gps.lng], 17); } else if (bien && !activo()) { if (s.fase === "inicio") pintar(); m.encuadrar([s.gps]); } else if (activo()) pintarMapa(); },
+  async ubicame(_, b) { b.disabled = true; const bien = await ubicarme(); b.disabled = false; if (bien && s.fase === "mapa") { m.ir(s.gps, 17); } else if (bien && !activo()) { if (s.fase === "inicio") pintar(); m.encuadrar([s.gps]); } else if (activo()) pintarMapa(); },
   buscar(d) { s.volverA = s.fase; s.campo = d.campo; s.q = ""; s.hallados = []; ir("buscar"); },
   async cercano() { s.preferido = null; s.destino = null; s.cot = null; await empezar(); },
   elegir(d) { const l = s.lista[+d.i]; if (s.fase === "inicio") { s.campo = "destino"; s.preferido = null; } elegirLugar(l); },
   volver() { if (s.fase === "buscar" && ["casa", "trabajo"].includes(s.campo)) { s.fase = "inicio"; location.hash = "#cuenta"; return; } if (s.fase === "confirmar") { s.preferido = null; s.destino = null; s.cot = null; } ir(s.fase === "confirmar" || !s.origen ? "inicio" : s.volverA === "confirmar" ? "confirmar" : "inicio"); },
   async miUbicacion(_, b) { b.disabled = true; if (await ubicarme()) empezar(); else b.disabled = false; },
-  enMapa() { const p = s[s.campo] || s.origen || s.cfg.centro; s.centroNombre = null; ir("mapa"); m.map.setView([p.lat, p.lng], 17, { animate: false }); nombrarCentro(); },
+  enMapa() { const p = s[s.campo] || s.origen || s.cfg.centro; s.centroNombre = null; ir("mapa"); m.ir(p, 17); nombrarCentro(); },
   sinDestino() { s.destino = null; s.cot = null; empezar(); },
-  async fijar(_, b) { b.disabled = true; const c = m.map.getCenter(), p = { lat: c.lat, lng: c.lng }; if (!enZona(p)) { b.disabled = false; return toast("Ese punto está fuera de la zona de servicio."); } const n = s.centro && distancia(s.centro, p) < 5 && s.centroNombre ? s.centroNombre : await nombrar(p); elegirLugar({ ...p, nombre: n }); },
-  pago(d) { s.pago = d.v; guardado.set("pago", d.v); pintar({ encuadra: false }); },
+  async fijar(_, b) { b.disabled = true; const p = m.centro(); if (!enZona(p)) { b.disabled = false; return toast("Ese punto está fuera de la zona de servicio."); } const n = s.centro && distancia(s.centro, p) < 5 && s.centroNombre ? s.centroNombre : await nombrar(p); elegirLugar({ ...p, nombre: n }); },
   async pedir(_, b) {
     if (!s.yo && !(await entrar())) return; if (activo()) return;
     b = $('[data-a="pedir"]') || b;
@@ -417,7 +432,7 @@ const A = {
       ${c.telefono ? `<a class="btn ancho" href="tel:+${digitos(c.telefono)}">${ico("tel", 19)}Llamar a la central</a>` : ""}<button class="btn ancho" data-alerta>${ico("ayuda", 19)}Enviar alerta a la central</button><p class="gris chico">La alerta aparece en el Panel de la cooperativa con los datos de tu viaje. Solo la verán si alguien lo tiene abierto.</p></div>`, { titulo: "Ayuda y seguridad" });
     $("[data-alerta]", d).onclick = ev => hacer(ev.currentTarget, async () => { await api("POST", `/api/viajes/${v.id}/alerta`, {}); toast("Alerta enviada a la central"); });
   },
-  estrella(d) { s.estrellas = +d.n; pintar({ encuadra: false }); hoja.scrollTop = 0; }, tag(d, b) { s.tags.has(d.v) ? s.tags.delete(d.v) : s.tags.add(d.v); b.setAttribute("aria-pressed", s.tags.has(d.v)); },
+  estrella(d) { s.estrellas = +d.n; pintar({ encuadra: false }); }, tag(d, b) { s.tags.has(d.v) ? s.tags.delete(d.v) : s.tags.add(d.v); b.setAttribute("aria-pressed", s.tags.has(d.v)); },
   calificar(_, b) { return hacer(b, async () => { await api("POST", `/api/viajes/${s.viaje.id}/calificar`, { estrellas: s.estrellas, etiquetas: [...s.tags], comentario: $("#com").value }); toast("Gracias por calificar"); A.terminar(); }); },
   async favorito(d, b) { await favorito(d.id, b); if (s.fase === "calificar") pintar({ encuadra: false }); },
   perfil(d) { verPerfil(d.id); }, filtro(d) { s.filtro = d.v; $$('[data-a="filtro"]').forEach(b => b.setAttribute("aria-checked", b.dataset.v === d.v)); pintarTaxistas(); },
@@ -425,10 +440,10 @@ const A = {
   detalle(d) {
     const v = s.historial[+d.i], fin = v.estado === "finalizado";
     const w = ventana(`<p class="gris">${fechaTxt(v.creado)}, ${horaTxt(v.creado)}. ${!fin ? "Viaje cancelado." : v.precioFinal == null ? `Pagaste ${pagoTxt(v.pago)}.` : `Pagaste ${dinero(v.precioFinal)} ${pagoTxt(v.pago)}.`}</p>${tramoFijo(v)}${v.conductor ? puerta(v.conductor) : ""}
-      ${v.conductor ? `<div class="acciones"><a class="accion" href="tel:+${digitos(v.conductor.telefono)}">${ico("tel")}Llamar</a><button class="accion" data-p>${ico("usuario")}Ver perfil</button></div><p class="gris chico">¿Olvidaste algo en el taxi? Llama al conductor.</p>` : ""}
+      ${v.conductor ? `<div class="acciones"><a class="accion" href="tel:+${digitos(v.conductor.telefono)}">${ico("tel")}Llamar</a></div><p class="gris chico">¿Olvidaste algo en el taxi? Llama al conductor.</p>` : ""}
       ${fin && !v.calificado ? `<button class="btn ancho" data-c>${ico("estrella", 18)}Calificar este viaje</button>` : ""}<button class="btn pri ancho" data-o>Pedir de nuevo</button>`, { titulo: "Detalle del viaje" });
     const al = (q, f) => { const b = $(q, w); if (b) b.onclick = () => { w.close(); f(); }; };
-    al("[data-p]", () => verPerfil(v.conductor.id)); al("[data-c]", () => { if (activo()) return toast("Termina tu viaje actual primero."); s.viaje = v; s.estrellas = 0; s.tags.clear(); ir("calificar"); });
+    al("[data-c]", () => { if (activo()) return toast("Termina tu viaje actual primero."); s.viaje = v; s.estrellas = 0; s.tags.clear(); ir("calificar"); });
     al("[data-o]", () => { if (activo()) return toast("Ya tienes un viaje en curso."); s.origen = v.origen; s.destino = v.destino; s.referencia = v.origen?.referencia || ""; s.preferido = null; empezar(); });
   },
   foto(_, b) { return hacer(b, async () => { const f = await elegirFoto(); if (!f) return; s.yo.foto = (await api("PUT", "/api/foto", f)).foto; VISTAS.cuenta(); toast("Foto guardada"); }); },
@@ -449,6 +464,7 @@ document.addEventListener("input", e => {
   if (t.id === "q") { s.q = t.value; s.buscando = s.q.trim().length >= 3; $("#resultados").innerHTML = resultados(); buscarLejos(); }
   else if (t.id === "qt") { s.qt = t.value; pintarTaxistas(); } else if (t.dataset.guarda) s[t.dataset.guarda] = t.value;
 });
+document.addEventListener("change", e => { const t = e.target, k = t.dataset.menu; if (k === "pago") { s.pago = t.value; guardado.set("pago", t.value); pintar({ encuadra: false }); } else if (k === "cuando") A.cuando({ v: t.value }); });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "q" && s.lista.length && s.q) elegirLugar(s.lista[0]); });
 
 function ruta() {
@@ -462,14 +478,14 @@ function ruta() {
 // ---------- Seguir el viaje de otra persona ----------
 async function seguir(t) {
   document.body.classList.add("sin-barra"); $("#ubicame").hidden = true;
-  const nada = () => { hoja.innerHTML = `<div class="vacio"><b>Este enlace ya no está disponible</b>Pide a la persona que lo comparta de nuevo.<br><a class="btn pri" href="/">Ir a Taxis Los Jardines</a></div>`; };
+  const nada = () => { hoja.pintar(`<div class="vacio"><b>Este enlace ya no está disponible</b>Pide a la persona que lo comparta de nuevo.<br><a class="btn pri" href="/">Ir a Taxis Los Jardines</a></div>`, "nada"); };
   let v, pos;
   const texto = () => ({ buscando: "Está buscando un taxi", en_camino: "El taxi va a recogerle", llego: "El taxi ya llegó a recogerle", en_viaje: v.destino && pos ? `Llega en ${minTxt(segundosA(distancia(pos, v.destino)))}` : "Va en camino", finalizado: "Llegó a su destino", cancelado: "El viaje se canceló", sin_taxi: "No encontró taxi" }[v.estado]);
   const dibujar = enc => {
     const va = v.estado === "en_viaje";
-    hoja.innerHTML = `<div class="pila"><div><p class="gris">Viaje de ${esc(v.pasajero)}</p><h1>${texto()}</h1>${v.destino ? `<p class="gris">Destino: ${esc(v.destino.nombre)}</p>` : ""}</div>${v.conductor ? puerta(v.conductor) : ""}</div>`;
+    hoja.pintar(`<div class="pila"><div data-corte="min"><p class="gris">Viaje de ${esc(v.pasajero)}</p><h1>${texto()}</h1>${v.destino ? `<p class="gris">Destino: ${esc(v.destino.nombre)}</p>` : ""}</div>${v.conductor ? puerta(v.conductor, { toca: false }) : ""}</div>`, v.estado);
     m.soloAutos(new Set(pos && v.conductor ? ["t"] : [])); if (pos && v.conductor) m.auto("t", pos, { titulo: v.conductor.unidad });
-    m.ruta(va ? v.ruta : null); m.pin("origen", va ? null : v.origen); m.pin("destino", v.destino); if (enc) m.encuadrar([pos, v.destino, va ? null : v.origen]);
+    m.ruta(va ? v.ruta : v.recogida?.linea); m.pin("origen", va ? null : v.origen); m.pin("destino", v.destino); if (enc) m.encuadrar([pos, v.destino, va ? null : v.origen]);
   };
   const traer = async () => { const r = await api("GET", "/api/seguir/" + t).catch(e => (e.codigo === 404 ? nada() : toast(e.message))); if (r) { v = r; pos = r.pos; dibujar(true); } return r; };
   if (!(await traer())) return;
@@ -478,11 +494,11 @@ async function seguir(t) {
 
 (async () => {
   $("#ubicame").innerHTML = ico("aqui");
-  try { s.cfg = await api("GET", "/api/config"); } catch { hoja.innerHTML = `<div class="vacio"><b>No hay conexión</b>Revisa tu internet y vuelve a intentar.<br><button class="btn pri" id="otra">Reintentar</button></div>`; $("#otra").onclick = () => location.reload(); return; }
+  try { s.cfg = await api("GET", "/api/config"); } catch { hoja.pintar(`<div class="vacio"><b>No hay conexión</b>Revisa tu internet y vuelve a intentar.<br><button class="btn pri" id="otra">Reintentar</button></div>`, "nada"); $("#otra").onclick = () => location.reload(); return; }
   cartelDemo(s.cfg); escucharActivar(api, () => s.cfg.push);
-  m = crearMapa($("#mapa"), s.cfg, { tapado: () => (innerWidth < 900 ? hoja.offsetHeight : 0) });
+  m = crearMapa($("#mapa"), s.cfg, { tapado: () => hoja.visible(), alTocar: () => { if (!["buscar", "mapa"].includes(s.fase)) hoja.ir("min"); } });
   chat = crearChat({ rol: "pasajero", api, rapidas: ["Ya estoy afuera", "¿Por dónde vienes?", "Llevo maletas", "Voy en un minuto"], alCambiar: () => { if (s.fase === "viaje" && s.vista === "pedir") pintar({ encuadra: false }); } });
-  m.map.on("moveend", nombrarCentro);
+  m.alMover(nombrarCentro);
   const sg = location.hash.match(/^#seguir\/([a-f0-9]{24})$/); if (sg) return seguir(sg[1]);
   fetch("datos/lugares.json").then(r => r.json()).then(l => { s.lugares = l; if (s.fase === "inicio" && s.vista === "pedir") pintar({ encuadra: false }); }).catch(() => {});
   addEventListener("hashchange", ruta); ruta(); abrirAvisos(); buscarCerca(); setInterval(buscarCerca, 6000);

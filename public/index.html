@@ -5,29 +5,31 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Taxis Los Jardines, Quinindé: pide tu taxi</title>
 <meta name="description" content="Pide un taxi de la Cooperativa Los Jardines en Quinindé. El más cercano llega a donde estás: míralo en el mapa, escríbele por el chat y comparte tu viaje.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#f2f2f7">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Los Jardines">
 <script src="js/tema.js"></script>
 <link rel="icon" href="img/sello.png" type="image/png">
 <link rel="apple-touch-icon" href="img/icono-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="preload" href="fonts/barlow-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
 <meta property="og:title" content="Taxis Los Jardines, Quinindé">
 <meta property="og:description" content="Pide el taxi más cercano, míralo llegar en el mapa y escríbele por el chat.">
 <meta property="og:image" content="img/flota.jpg">
 <meta property="og:locale" content="es_EC">
-<script src="vendor/leaflet/leaflet.js" defer></script>
+<script src="vendor/maplibre/maplibre-gl-csp.js" defer></script>
 <script src="js/pasajero.js" type="module"></script>
 </head>
 <body>
 <div class="mapa" id="mapa" role="region" aria-label="Mapa"></div>
 <header class="tope">
-  <a class="marca" href="#cooperativa"><img src="img/sello.png" alt="" width="38" height="38">Los Jardines</a>
+  <a class="marca" href="#cooperativa"><img src="img/sello.png" alt="" width="34" height="34">Los Jardines</a>
   <button class="redondo" data-a="ubicame" id="ubicame" aria-label="Ir a mi ubicación"></button>
 </header>
 <div class="pin-centro" id="pinCentro" hidden><svg width="44" height="44" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 23S4.500 15.500 4.500 9.500a7.500 7.500 0 0 1 15 0C19.500 15.500 12 23 12 23z"/><circle cx="12" cy="9.500" r="3" fill="#fff"/></svg></div>
-<main class="hoja" id="hoja"><p class="gris">Cargando…</p><noscript>Esta aplicación necesita JavaScript. También puedes llamar a la central: +593 6 273 6353.</noscript></main>
+<main class="hoja" id="hoja"><p class="gris hoja-c">Cargando…</p><noscript>Esta aplicación necesita JavaScript. También puedes llamar a la central: +593 6 273 6353.</noscript></main>
 <section class="pantalla" id="pantalla" hidden></section>
 <nav class="pestanas" id="pestanas" aria-label="Secciones"></nav>
 </body>

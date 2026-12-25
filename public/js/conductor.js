@@ -1,15 +1,16 @@
 // Pantalla del taxista: recibir pedidos, llevar el viaje paso a paso, chatear, ver ganancias y editar su perfil.
 /* global qrcode */
-import { $, $$, esc, digitos, primerNombre, guardado, dinero, distTxt, unosMin, horaTxt, SERVICIOS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, cambiarTema, cartelDemo, portada } from "./comun.js";
+import { $, $$, esc, digitos, primerNombre, guardado, dinero, distTxt, unosMin, minTxt, llegaTxt, horaTxt, SERVICIOS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, segundosA, restante, cambiarTema, cartelDemo, portada } from "./comun.js";
 import { estadoAvisos, renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar } from "./celular.js";
 import { crearMapa } from "./mapa.js";
+import { crearHoja } from "./hoja.js";
 import { crearChat } from "./chat.js";
 
 const s = { cfg: null, yo: null, viaje: null, oferta: null, pos: null, vista: "manejar", gps: "pidiendo", ganancias: null };
 const raiz = $("#raiz");
 const token = () => guardado.get("sesionTaxista")?.token;
 const api = crearApi(token, () => { if (token()) { guardado.set("sesionTaxista", null); location.reload(); } });
-let m, chat, dOferta, timbre, cortar;
+let m, hoja, chat, dOferta, timbre, cortar;
 const VISTAS_OK = ["manejar", "ganancias", "perfil"];
 
 // ---------- Entrada ----------
@@ -70,8 +71,8 @@ const meta = () => s.viaje && (s.viaje.estado === "en_viaje" ? s.viaje.destino :
 function pintarMapa(enc = true) {
   if (!m) return; const v = s.viaje || s.oferta, va = s.viaje?.estado === "en_viaje";
   if (s.pos) m.auto("yo", s.pos);
-  m.pin("origen", v && !va ? v.origen : null, !!s.oferta && !s.viaje); m.pin("destino", v?.destino || null);
-  m.ruta(s.viaje ? (va ? v.ruta : v.recogida?.linea) : null, !va);
+  m.pin("origen", v && !va ? v.origen : null, { late: !!s.oferta && !s.viaje }); m.pin("destino", v?.destino || null);
+  m.ruta(s.viaje ? (va ? v.ruta : v.recogida?.linea) : null);
   if (enc) m.encuadrar(v ? [s.pos, va ? null : v.origen, va ? v.destino : null] : [s.pos || s.cfg.centro], 16);
 }
 
@@ -86,23 +87,26 @@ const demoBotones = () => (s.cfg.demo ? `<div class="nota azul pila"><p><b>Demos
 function espera() {
   const e = s.yo.estado, hoy = (s.ganancias || []).filter(v => esHoy(v.t));
   const [t, x] = { disponible: ["Esperando pedidos", estadoAvisos() === "si" ? "Te avisaremos aunque bloquees el celular. Abre la aplicación de vez en cuando para actualizar tu ubicación." : "Deja esta pantalla abierta. Te sonará cuando alguien pida cerca."], carrera: ["Estás en carrera", "No recibes pedidos. Vuelve a Disponible al terminar."], no: ["No estás recibiendo pedidos", "Ponte Disponible cuando empieces a trabajar."] }[e];
-  return `<div class="pila-l">${estadoSeg()}<div class="pila" style="gap:4px"><h1>${t}</h1><p class="gris">${x}</p></div>${avisoGps()}${e === "no" ? "" : tarjetaAvisos("Recibe los pedidos aunque el celular esté bloqueado.")}
-    <div class="cifras"><div><b>${dinero(hoy.reduce((a, v) => a + v.precio, 0))}</b><span>hoy</span></div><div><b>${hoy.length}</b><span>${hoy.length === 1 ? "viaje" : "viajes"}</span></div><div><b>${s.yo.estrellas ? String(s.yo.estrellas).replace(".", ",") : "Nuevo"}</b><span>calificación</span></div></div>${demoBotones()}</div>`;
+  return `<div class="pila"><div data-corte="min">${estadoSeg()}</div><div data-corte="med" style="padding-inline:4px"><h2>${t}</h2><p class="gris chico">${x}</p></div>${avisoGps()}${e === "no" ? "" : tarjetaAvisos("Recibe los pedidos aunque el celular esté bloqueado.")}
+    <div class="cifras bloque"><div><b>${dinero(hoy.reduce((a, v) => a + v.precio, 0))}</b><span>hoy</span></div><div><b>${hoy.length}</b><span>${hoy.length === 1 ? "viaje" : "viajes"}</span></div><div><b>${s.yo.estrellas ? String(s.yo.estrellas).replace(".", ",") : "Nuevo"}</b><span>calificación</span></div></div>${demoBotones()}</div>`;
 }
 const PASO = { en_camino: ["llego", "Ya llegué"], llego: ["en_viaje", "Iniciar viaje"], en_viaje: ["finalizado", "Terminar viaje"] };
+// Metros y segundos que faltan, por la ruta si se conoce.
+function faltan() {
+  const v = s.viaje, a = meta(), l = v.estado === "en_viaje" ? v.ruta : v.recogida?.linea; if (!s.pos || !a) return null;
+  const m = (l && restante(l, s.pos)) ?? distancia(s.pos, a) * 1.35; return { m, seg: segundosA(m / 1.35) };
+}
 function titular() {
-  const v = s.viaje, a = meta(), f = s.pos && a ? distancia(s.pos, a) : null, n = esc(primerNombre(v.pasajero.nombre));
-  if (v.estado === "llego") return `Esperando a ${n}`;
-  if (v.estado === "en_viaje") return v.destino ? `Hacia ${esc(v.destino.nombre)}` : `En viaje con ${n}`;
-  return `Recoge a ${n}${f != null ? `, a ${distTxt(f * 1.35)}` : ""}`;
+  const v = s.viaje, f = v.estado === "llego" ? null : faltan(), n = esc(primerNombre(v.pasajero.nombre));
+  const t = v.estado === "llego" ? `Esperando a ${n}` : v.estado === "en_viaje" ? (v.destino ? `Hacia ${esc(v.destino.nombre)}` : `En viaje con ${n}`) : `Recoge a ${n}`;
+  return `<div class="crece"><h2 aria-live="polite">${t}</h2>${f ? `<p class="gris">${distTxt(f.m)}, ${minTxt(f.seg)}</p>` : ""}</div>${f ? `<p class="hora">Llegas<b>${llegaTxt(f.seg)}</b></p>` : ""}`;
 }
 function enViaje() {
   const v = s.viaje, a = meta(), n = chat.sinLeer(v), p = v.pasajero;
-  return `<div class="pila"><h1 id="titular" aria-live="polite">${titular()}</h1>
-    ${v.estado !== "en_viaje" ? `<div class="nota">${v.reserva ? `<p><b>Reservado para las ${horaTxt(v.reserva)}</b></p>` : ""}<b>${esc(v.origen.nombre)}</b>${v.origen.referencia ? `<p>${esc(v.origen.referencia)}</p>` : ""}</div>` : ""}
-    <button class="btn pri alto ancho" data-a="avanzar">${PASO[v.estado][1]}</button>
-    <div class="acciones">${a ? `<button class="accion" data-a="navegar">${ico("ir")}Navegar</button>` : ""}<button class="accion" data-a="chat">${ico("chat")}Chat${n ? `<span class="globo" aria-label="${n} sin leer">${n}</span>` : ""}</button><a class="accion" href="tel:+${digitos(p.telefono)}">${ico("tel")}Llamar</a><button class="accion rojo" data-a="ayuda">${ico("ayuda")}Ayuda</button></div>
-    <div class="fila">${avatar(p)}<div class="crece"><b>${esc(p.nombre)}</b><p class="gris">${p.estrellas ? estrella(p.estrellas) : p.viajes ? "Sin calificar" : "Pasajero nuevo"}</p></div><div style="text-align:right"><b class="num">${v.precio ? dinero(v.precio.valor) : "A convenir"}</b><p class="gris">${v.pago}</p></div></div>
+  return `<div class="pila"><div class="pila" data-corte="min"><div class="llegada" id="titular">${titular()}</div><button class="btn pri alto ancho" data-a="avanzar">${PASO[v.estado][1]}</button></div>
+    <div class="pila" data-corte="med">${v.estado !== "en_viaje" ? `<div class="nota">${v.reserva ? `<p><b>Reservado para las ${horaTxt(v.reserva)}</b></p>` : ""}<b>${esc(v.origen.nombre)}</b>${v.origen.referencia ? `<p>${esc(v.origen.referencia)}</p>` : ""}</div>` : ""}
+    <div class="acciones">${a ? `<button class="accion" data-a="navegar">${ico("ir")}Navegar</button>` : ""}<button class="accion" data-a="chat">${ico("chat")}Chat${n ? `<span class="globo" aria-label="${n} sin leer">${n}</span>` : ""}</button><a class="accion" href="tel:+${digitos(p.telefono)}">${ico("tel")}Llamar</a><button class="accion rojo" data-a="ayuda">${ico("ayuda")}Ayuda</button></div></div>
+    <div class="fila bloque">${avatar(p)}<div class="crece"><b>${esc(p.nombre)}</b><p class="gris">${p.estrellas ? estrella(p.estrellas) : p.viajes ? "Sin calificar" : "Pasajero nuevo"}</p></div><div style="text-align:right"><b class="num">${v.precio ? dinero(v.precio.valor) : "A convenir"}</b><p class="gris">${v.pago}</p></div></div>
     ${v.destino && v.estado !== "en_viaje" ? `<p class="gris">Destino: ${esc(v.destino.nombre)}${v.metros ? `, ${distTxt(v.metros)}` : ""}</p>` : !v.destino ? `<p class="gris">El pasajero te dirá el destino.</p>` : ""}
     ${v.estado !== "en_viaje" ? `<button class="enlace rojo" data-a="cancelar" style="justify-self:center">No puedo hacer este viaje</button>` : ""}</div>`;
 }
@@ -112,8 +116,7 @@ function pintar(enc = false) {
   const h = $("#hoja"); if (!h || !s.yo) return;
   const man = s.vista === "manejar";
   h.hidden = !man; $("#pantalla").hidden = man; document.body.classList.toggle("sin-barra", man && !!s.viaje);
-  h.innerHTML = s.viaje ? enViaje() : espera();
-  document.documentElement.style.setProperty("--mapa-abajo", innerWidth < 900 && man ? h.offsetHeight + (s.viaje ? 0 : 62) + 3 + "px" : "0px");
+  hoja.pintar(s.viaje ? enViaje() : espera(), s.viaje ? s.viaje.estado : "espera");
   $("#pestanas").innerHTML = [["manejar", "Manejar", "auto"], ["ganancias", "Ganancias", "dinero"], ["perfil", "Mi perfil", "usuario"]].map(([k, t, i]) => `<a href="#${k}" ${k === s.vista ? 'aria-current="page"' : ""}>${ico(i, 23)}${t}</a>`).join("");
   pintarMapa(enc); pantallaEncendida();
 }
@@ -125,7 +128,7 @@ function mostrarOferta(o) {
   const llama = () => sonar([988, 1319, 988, 1319], [250, 120, 250]); llama(); timbre = setInterval(llama, 2600);
   dOferta = ventana(`<div class="dlg"><div class="cuenta" style="--dur:${o.restante}ms"><i style="animation-duration:${o.restante}ms"></i></div>
     <div><p class="gris">${o.reserva ? `Reserva para las ${horaTxt(o.reserva)}` : o.directo ? "Te eligió a ti" : "Pedido nuevo"}</p><h1>A ${distTxt(o.hasta.metros)}, ${unosMin(o.hasta.segundos)}</h1></div>
-    <div class="tramo" style="padding:12px 14px"><p class="fila"><i></i><span class="crece"><b>${esc(o.origen.nombre)}</b>${o.origen.referencia ? `<small>${esc(o.origen.referencia)}</small>` : ""}</span></p><p class="fila" style="margin-top:10px"><i style="border-radius:2px;background:var(--rojo)"></i><span class="crece"><b>${o.destino ? esc(o.destino.nombre) : "Te dirá el destino"}</b>${o.metros ? `<small>${distTxt(o.metros)}, ${unosMin(o.segundos)}</small>` : ""}</span></p></div>
+    <div class="tramo"><p><i></i><span class="crece"><b>${esc(o.origen.nombre)}</b>${o.origen.referencia ? `<small>${esc(o.origen.referencia)}</small>` : ""}</span></p><p><i class="fin"></i><span class="crece"><b>${o.destino ? esc(o.destino.nombre) : "Te dirá el destino"}</b>${o.metros ? `<small>${distTxt(o.metros)}, ${unosMin(o.segundos)}</small>` : ""}</span></p></div>
     <div class="precio" style="justify-content:space-between"><span>${o.precio ? `<b>${dinero(o.precio.valor)}</b> <span class="gris">${o.destino ? "aprox." : "mínimo"}, ${o.pago}</span>` : `<strong>Valor a convenir</strong><span class="gris">, ${o.pago}</span>`}</span><span>${esc(o.pasajero.nombre)} ${o.pasajero.estrellas ? estrella(o.pasajero.estrellas) : `<span class="gris">nuevo</span>`}</span></div>
     <div class="par"><button class="btn alto" data-r="0">Rechazar</button><button class="btn pri alto" data-r="1">Aceptar</button></div></div>`, { fija: true, alCerrar: () => { clearInterval(timbre); dOferta = null; } });
   dOferta.setAttribute("aria-label", "Pedido nuevo"); $('[data-r="1"]', dOferta).focus({ focusVisible: false });
@@ -174,7 +177,7 @@ const VISTAS = {
   },
   perfil() {
     const y = s.yo;
-    $("#pantalla").innerHTML = `<div class="pila-l">${portada("Tu perfil", "Así te ven los pasajeros.")}${puerta(y)}<p class="gris chico">El nombre, la unidad, la placa y el vehículo los cambia la administración.</p>
+    $("#pantalla").innerHTML = `<div class="pila-l">${portada("Tu perfil", "Así te ven los pasajeros.")}${puerta(y, { toca: false })}<p class="pie-l" style="margin-top:-16px">El nombre, la unidad, la placa y el vehículo los cambia la administración.</p>
       <div class="acciones"><button class="accion" data-a="foto">${ico("camara")}${y.foto ? "Cambiar foto" : "Subir foto"}</button><button class="accion" data-a="qr">${ico("qr")}Mi código QR</button><button class="accion" data-a="tema">${ico("luna")}Tema</button></div>
       <form class="bloque pila" id="fPerfil"><div class="campo"><label for="bio">Sobre ti</label><textarea id="bio" maxlength="280" placeholder="Conozco todos los barrios. Hago viajes a Esmeraldas con reserva.">${esc(y.bio)}</textarea></div>
       <div class="campo"><label for="hor">Horario</label><input id="hor" maxlength="60" placeholder="06:00 a 20:00" value="${esc(y.horario)}"></div>
@@ -218,8 +221,8 @@ function ruta() { const v = location.hash.slice(1); s.vista = VISTAS_OK.includes
 async function iniciar() {
   const d = await api("GET", "/api/conductor/yo"); s.yo = d.yo;
   raiz.innerHTML = `<div class="mapa" id="mapa" role="region" aria-label="Mapa"></div><header class="tope"><a class="marca" href="#perfil"><img src="img/sello.png" alt="" width="38" height="38">${s.yo.unidad ? `Unidad ${esc(s.yo.unidad)}` : esc(primerNombre(s.yo.nombre))}</a><button class="redondo" data-a="centrar" aria-label="Ver mi posición">${ico("aqui")}</button></header><main class="hoja" id="hoja"></main><section class="pantalla" id="pantalla" hidden></section><nav class="pestanas" id="pestanas" aria-label="Secciones"></nav>`;
-  A.centrar = () => pintarMapa(true);
-  m = crearMapa($("#mapa"), s.cfg, { tapado: () => (innerWidth < 900 ? $("#hoja").offsetHeight : 0) });
+  A.centrar = () => pintarMapa(true); hoja = crearHoja($("#hoja"), { alCambiar: () => pintarMapa(true) });
+  m = crearMapa($("#mapa"), s.cfg, { tapado: () => hoja.visible(), alTocar: () => hoja.ir("min") });
   chat = crearChat({ rol: "conductor", api, rapidas: ["Ya voy en camino", "Estoy afuera", "Dame una referencia", "Hay tráfico, llego en unos minutos"], alCambiar: () => pintar() });
   addEventListener("hashchange", ruta); if (d.viaje) { s.viaje = d.viaje; chat.poner(d.viaje); } ruta(); traerGanancias(); vigilar();
   renovarAvisos(api, s.cfg.push);
