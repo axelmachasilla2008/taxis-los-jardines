@@ -200,6 +200,16 @@ dialog::backdrop{background:rgba(0,0,0,.36);opacity:0;transition:opacity .28s,ov
 @media (min-width:900px){.columnas{display:grid;grid-template-columns:1.25fr 1fr;gap:18px;align-items:start}}
 .rollo{overflow-x:auto}
 
+.convenir.instalar>svg{color:var(--laurel)} .pasos{list-style:decimal;margin:0;padding-left:1.4em;display:grid;gap:8px}
+.t-reporte td{vertical-align:middle} .t-reporte tr[data-a]{cursor:pointer} .t-reporte button{all:unset;cursor:pointer;display:block;width:100%} .t-reporte button:focus-visible{outline:2px solid var(--via);outline-offset:4px;border-radius:4px}
+.dia{display:grid;grid-template-columns:7.500em 1fr 2em;align-items:center;gap:10px;padding:5px 0} .dia i{height:10px;border-radius:5px;background:var(--laurel);min-width:0} .dia b{text-align:right;font-variant-numeric:tabular-nums}
+
+/* Reconocimiento facial */
+.rostro{display:grid;justify-items:center;text-align:center;gap:10px} .rostro .btn{margin-top:6px}
+.rostro-ojo{position:relative;width:min(68vw,264px);aspect-ratio:1;margin-block:4px 8px} .rostro-ojo video{position:absolute;inset:9px;width:calc(100% - 18px);height:calc(100% - 18px);object-fit:cover;border-radius:50%;background:var(--hundido);transform:scaleX(-1)}
+.rostro-ojo svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);fill:none;stroke:var(--hundido-2);stroke-width:3} .rostro-ojo .va{stroke:#34c759;stroke-linecap:round;stroke-dasharray:var(--n,0) 4;opacity:min(1,var(--n,0));transition:stroke-dasharray .45s var(--salida),opacity .2s}
+.rostro-dice{font-size:1.1875rem;font-weight:600;letter-spacing:-.015em;line-height:1.3;min-height:1.3em;text-wrap:balance} .rostro-nota:empty{display:none}
+.rostro-foto{width:72px;height:72px;border-radius:16px;object-fit:cover;background:var(--hundido)}
 @media (prefers-reduced-transparency:reduce){:root,[data-theme="dark"]{--vidrio:var(--papel);--hoja:var(--fondo)}}
 @media (prefers-contrast:more){:root{--gris:#48484c;--linea:rgba(60,60,67,.5)}[data-theme="dark"]{--gris:#d0d0d6}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.cuenta i{animation-duration:var(--dur)!important}}

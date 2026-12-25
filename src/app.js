@@ -9,6 +9,9 @@ const geo = require("./geo");
 const T = require("./tarifas");
 const { Avisos } = require("./avisos");
 const { Push } = require("./push");
+const { Rostros, sesion } = require("./rostro");
+const { Bloqueos } = require("./bloqueos");
+const { reporte } = require("./reporte");
 const { Despacho, Fallo, ESTADOS, newId, primerNombre, promedio } = require("./despacho");
 const { Reservas } = require("./reservas");
 
@@ -56,6 +59,10 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   await d.iniciar();
   const reservas = new Reservas({ store, despacho: d, avisos, push, op: op?.reservas });
   await reservas.iniciar();
+  const rostros = new Rostros({ store, despacho: d, avisos, push, op: op?.rostros });
+  await rostros.iniciar();
+  const bloqueos = new Bloqueos({ store, despacho: d, reservas, avisos });
+  await bloqueos.iniciar();
 
   const app = express();
   app.disable("x-powered-by");
@@ -63,7 +70,7 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   app.use((_req, res, next) => {
     res.set({
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY",
-      "Permissions-Policy": "geolocation=(self), screen-wake-lock=(self), camera=(), microphone=()",
+      "Permissions-Policy": "geolocation=(self), screen-wake-lock=(self), camera=(self), microphone=()",
       "Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${new URL(MAPA).origin}; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
     });
     next();
@@ -118,7 +125,7 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
     const resenas = vs.filter(v => v.data.calif?.alConductor?.comentario).slice(0, 15)
       .map(({ data: v }) => ({ nombre: primerNombre(v.pasajero.nombre), estrellas: v.calif.alConductor.estrellas, comentario: v.calif.alConductor.comentario, t: v.calif.alConductor.t }));
     const reparto = [5, 4, 3, 2, 1].map(n => vs.filter(v => v.data.calif?.alConductor?.estrellas === n).length);
-    res.json({ ...d.perfil(t), resenas, reparto });
+    res.json({ ...d.perfil(t), resenas, reparto, confirmado: rostros.confirmadoHoy(t.id) });
   }));
   const puntoTexto = s => { const [lat, lng] = String(s || "").split(","); return lng === undefined ? null : geo.punto({ lat, lng }); };
   app.get("/api/cerca", (req, res) => { const p = puntoTexto(req.query.p); res.json(d.cerca(p || geo.CENTRO, req.quien?.rol === "pasajero")); });
@@ -191,6 +198,7 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
     if (nombre.length < 2) throw new Fallo(400, "Escribe tu nombre.");
     if (!tel) throw new Fallo(400, "Escribe tu celular completo, por ejemplo 099 123 4567.");
     if (!claveOk(clave)) throw new Fallo(400, "La contraseña necesita al menos 6 caracteres.");
+    bloqueos.exigir(tel);
     if (await store.findOne("pasajeros", "telefono", tel)) throw new Fallo(409, "Ese número ya tiene cuenta. Entra con tu contraseña.");
     const id = newId(), v = Date.now();
     try { await store.set("pasajeros", id, { nombre, telefono: tel, hash: await bcrypt.hash(clave, 10), v, creado: v, favoritos: [], lugares: {}, emergencia: null, foto: 0, viajes: 0 }); }
@@ -246,14 +254,14 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   const lugar = p => { const q = geo.punto(p); return q && { ...q, nombre: str(p.nombre, 100) || "Punto en el mapa" }; };
   const puntos = b => { const destino = lugar(b.destino); if (b.destino && !destino) throw new Fallo(400, "Ese destino está fuera de la zona de servicio."); return { origen: lugar(b.origen), destino }; };
   app.post("/api/viajes", solo("pasajero"), a(async (req, res) => {
-    limite("pedir" + req.quien.id, 15, 3600000);
+    bloqueos.exigir(req.quien.datos.telefono); limite("pedir" + req.quien.id, 15, 3600000);
     const b = req.body || {};
     const v = await d.pedir({ id: req.quien.id, ...req.quien.datos }, { ...puntos(b), referencia: b.referencia, nota: b.nota, pago: b.pago, preferido: b.preferido ? String(b.preferido) : null });
     res.json(d.vistaPasajero(v));
   }));
 
   app.post("/api/reservas", solo("pasajero"), a(async (req, res) => {
-    limite("reservar" + req.quien.id, 20, 3600000); const b = req.body || {};
+    bloqueos.exigir(req.quien.datos.telefono); limite("reservar" + req.quien.id, 20, 3600000); const b = req.body || {};
     res.json(await reservas.crear({ id: req.quien.id, ...req.quien.datos }, { ...puntos(b), referencia: b.referencia, pago: b.pago, para: b.para }));
   }));
   app.delete("/api/reservas/:id", solo("pasajero", "admin"), a(async (req, res) => { await reservas.cancelar(req.quien, req.params.id); ok(res); }));
@@ -291,25 +299,31 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
 
   // ---------- Conductor ----------
   const conductor = solo("conductor");
+  app.post("/api/viajes/:id/reportar", conductor, a(async (req, res) => { limite("reportar" + req.quien.id, 10, 3600000); await bloqueos.reportar(await miViaje(req), req.body?.motivo); ok(res); }));
+  const yoDe = req => ({ ...d.perfil(d.taxistas.get(req.quien.id)), rostro: rostros.paraTaxista(req.quien.id, sesion(req)) });
   app.get("/api/conductor/yo", conductor, (req, res) => {
     const id = req.quien.id, v = d.viajeDeConductor(id), o = d.ofertaDe(id);
-    res.json({ yo: d.perfil(d.taxistas.get(id)), viaje: v ? d.vistaConductor(v) : null, oferta: o ? d.vistaOferta(o) : null });
+    res.json({ yo: yoDe(req), viaje: v ? d.vistaConductor(v) : null, oferta: o ? d.vistaOferta(o) : null });
   });
   app.patch("/api/conductor/yo", conductor, a(async (req, res) => {
     await store.update("taxistas", req.quien.id, limpiarTaxista(req.body || {}, false));
     await d.recargarTaxista(req.quien.id);
-    res.json({ yo: d.perfil(d.taxistas.get(req.quien.id)) });
+    res.json({ yo: yoDe(req) });
   }));
   app.put("/api/conductor/estado", conductor, a(async (req, res) => {
     const e = req.body?.estado; if (!ESTADOS.includes(e)) throw new Fallo(400, "Estado no válido.");
     if (d.viajeDeConductor(req.quien.id)) throw new Fallo(409, "Termina el viaje en curso antes de cambiar tu estado.");
+    if (e === "disponible") rostros.exigir(req.quien.id, sesion(req));
     await d.ponerEstado(req.quien.id, e); ok(res);
   }));
+  app.post("/api/conductor/rostro", conductor, a(async (req, res) => { limite("rostro" + req.quien.id, 10, 600000); await rostros.registrar(req.quien.id, sesion(req), req.body); res.json({ yo: yoDe(req) }); }));
+  app.post("/api/conductor/rostro/confirmar", conductor, a(async (req, res) => { limite("rostro" + req.quien.id, 10, 600000); await rostros.confirmar(req.quien.id, sesion(req), req.body); res.json({ yo: yoDe(req) }); }));
   app.post("/api/conductor/posicion", conductor, a(async (req, res) => {
     const p = geo.punto(req.body); if (!p) throw new Fallo(400, "Ubicación no válida.");
     d.posicion(req.quien.id, p, req.body.rumbo == null ? NaN : Number(req.body.rumbo)); res.status(204).end();
   }));
   app.post("/api/conductor/oferta/:id", conductor, a(async (req, res) => {
+    if (req.body?.acepta === true) rostros.exigir(req.quien.id, sesion(req));
     const v = d.responder(req.quien.id, req.params.id, req.body?.acepta === true); res.json({ viaje: v ? d.vistaConductor(v) : null });
   }));
   app.post("/api/viajes/:id/avanzar", conductor, a(async (req, res) => { const v = await d.avanzar(req.quien.id, req.params.id, req.body?.a, req.body?.precio); res.json({ viaje: d.vistaConductor(v) }); }));
@@ -341,10 +355,11 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
     const todos = vs.map(v => d.vistaAdmin(d.viajes.get(v.id) || { id: v.id, ...v.data }));
     const dias = Array.from({ length: 7 }, (_, i) => { const t = hoy - (6 - i) * 86400000, l = todos.filter(v => v.creado >= t && v.creado < t + 86400000); return { t, viajes: l.filter(v => v.estado === "finalizado").length, sinTaxi: l.filter(v => v.estado === "sin_taxi").length, total: +l.reduce((s, v) => s + (v.estado === "finalizado" ? v.precioFinal || 0 : 0), 0).toFixed(2) }; });
     res.json({
-      taxistas: directorio().map(t => ({ ...t, usuario: usuarios[t.id] || "", pos: d.posicionFresca(t.id) })), dias,
-      activos: [...d.viajes.values()].map(v => d.vistaAdmin(v)), recientes: todos.slice(0, 60), reservas: reservas.todas(), tarifas, central
+      taxistas: directorio().map(t => ({ ...t, usuario: usuarios[t.id] || "", pos: d.posicionFresca(t.id), rostro: rostros.paraCentral(t.id) })), pedirRostro: rostros.pedir, dias,
+      activos: [...d.viajes.values()].map(v => d.vistaAdmin(v)), recientes: todos.slice(0, 60), reservas: reservas.todas(), reportes: bloqueos.pendientes(), bloqueados: bloqueos.todos(), tarifas, central
     });
   }));
+  app.get("/api/admin/reporte", admin, a(async (req, res) => { res.json(await reporte(store, d.taxistas.values(), String(req.query.periodo || ""))); }));
   app.post("/api/admin/taxistas", admin, a(async (req, res) => {
     const x = limpiarTaxista(req.body || {}, true);
     if (!x.nombre || (x.telefono || "").replace(/\D/g, "").length < 8) throw new Fallo(400, "Escribe el nombre y un teléfono de al menos 8 dígitos.");
@@ -360,8 +375,14 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   }));
   app.put("/api/admin/taxistas/:id/estado", admin, a(async (req, res) => {
     const id = existe(req); if (!ESTADOS.includes(req.body?.estado)) throw new Fallo(400, "Estado no válido.");
-    if (d.viajeDeConductor(id)) throw new Fallo(409, "Ese taxista tiene un viaje en curso."); await d.ponerEstado(id, req.body.estado); ok(res);
+    if (d.viajeDeConductor(id)) throw new Fallo(409, "Ese taxista tiene un viaje en curso.");
+    if (req.body.estado === "disponible") rostros.exigir(id);
+    await d.ponerEstado(id, req.body.estado); ok(res);
   }));
+  app.put("/api/admin/rostro", admin, a(async (req, res) => { await rostros.activar(req.body?.pedir === true); ok(res); }));
+  app.get("/api/admin/taxistas/:id/rostro", admin, a(async (req, res) => { res.set("Cache-Control", "no-store").json({ foto: await rostros.foto(existe(req)) }); }));
+  app.post("/api/admin/taxistas/:id/rostro/permitir", admin, a(async (req, res) => { await rostros.permitir(existe(req)); ok(res); }));
+  app.delete("/api/admin/taxistas/:id/rostro", admin, a(async (req, res) => { await rostros.borrar(existe(req)); ok(res); }));
   app.put("/api/admin/taxistas/:id/acceso", admin, a(async (req, res) => {
     const id = existe(req), usuario = str(req.body?.usuario, 24).toLowerCase(), clave = req.body?.clave;
     if (!/^[a-z0-9]{3,24}$/.test(usuario)) throw new Fallo(400, "El usuario lleva de 3 a 24 letras minúsculas o números.");
@@ -372,14 +393,17 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
   app.delete("/api/admin/taxistas/:id", admin, a(async (req, res) => {
     const id = existe(req); if (d.viajeDeConductor(id)) throw new Fallo(409, "Ese taxista tiene un viaje en curso.");
     for (const c of ["taxistas", "estados", "credenciales", "fotos"]) await store.delete(c, id);
-    await push.quitar(id);
+    await rostros.borrar(id); await push.quitar(id);
     await d.recargarTaxista(id); ok(res);
   }));
   // Un pasajero que olvidó su contraseña llama a la central. No hay SMS: la central confirma quién es.
   app.get("/api/admin/pasajeros", admin, a(async (req, res) => {
     const tel = telefono(req.query.tel), f = tel && await store.findOne("pasajeros", "telefono", tel);
-    if (!f) throw new Fallo(404, "No hay una cuenta con ese celular."); res.json({ id: f.id, nombre: f.data.nombre, telefono: f.data.telefono, viajes: f.data.viajes || 0, creado: f.data.creado });
+    if (!f) throw new Fallo(404, "No hay una cuenta con ese celular."); res.json({ id: f.id, nombre: f.data.nombre, telefono: f.data.telefono, viajes: f.data.viajes || 0, creado: f.data.creado, bloqueado: bloqueos.tiene(tel) });
   }));
+  app.post("/api/admin/bloqueos", admin, a(async (req, res) => { const tel = telefono(req.body?.telefono); if (!tel) throw new Fallo(400, "Escribe el celular completo, por ejemplo 099 123 4567."); await bloqueos.bloquear(tel, req.body?.motivo); ok(res); }));
+  app.delete("/api/admin/bloqueos/:tel", admin, a(async (req, res) => { await bloqueos.desbloquear(req.params.tel); ok(res); }));
+  app.delete("/api/admin/reportes/:id", admin, a(async (req, res) => { await bloqueos.cerrarReporte(req.params.id, "descartado"); ok(res); }));
   app.put("/api/admin/pasajeros/:id/clave", admin, a(async (req, res) => {
     const { id } = req.params; if (!claveOk(req.body?.clave)) throw new Fallo(400, "La contraseña necesita al menos 6 caracteres.");
     if (!idOk(id) || !(await store.update("pasajeros", id, { hash: await bcrypt.hash(req.body.clave, 10), v: Date.now() }))) throw new Fallo(404, "Esa cuenta ya no existe.");
@@ -403,7 +427,7 @@ async function crearApp({ store, adminClave, secreto, publico, op, demo, enviarH
     console.error(err); res.status(500).json({ error: "Algo falló en el servidor. Intenta de nuevo." });
   });
 
-  const reloj = setInterval(() => d.revisar(), op?.relojMs || 1000), resv = setInterval(() => reservas.revisar().catch(e => console.error("Reservas:", e.message)), op?.relojMs || 5000), sinc = setInterval(() => d.sincronizar().catch(() => {}), 60000);
+  const reloj = setInterval(() => { d.revisar(); rostros.revisar(); }, op?.relojMs || 1000), resv = setInterval(() => reservas.revisar().catch(e => console.error("Reservas:", e.message)), op?.relojMs || 5000), sinc = setInterval(() => d.sincronizar().catch(() => {}), 60000);
   return { app, despacho: d, reservas, push, parar() { clearInterval(reloj); clearInterval(resv); clearInterval(sinc); for (const c of avisos.clientes) c.res.end(); } };
 }
 

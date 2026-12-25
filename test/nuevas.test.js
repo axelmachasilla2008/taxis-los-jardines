@@ -104,3 +104,35 @@ test("contraseña: la cambia el pasajero o la central, y las sesiones viejas dej
   assert.equal((await api("PUT", `/api/admin/pasajeros/${f.id}/clave`, { clave: "temporal-1" }, admin)).s, 200);
   assert.deepEqual([(await entrar("nueva-123")).s, (await entrar("temporal-1")).s, (await api("GET", "/api/pasajeros/yo", null, d.token)).s], [401, 200, 401]);
 });
+
+test("un pedido falso se reporta, la central bloquea el número y no sirve crear otra cuenta", async () => {
+  const c = await taxista({ lat: 0.33, lng: -79.4712 }), tel = "0990077001", nueva = () => api("POST", "/api/pasajeros", { nombre: "Falso Prueba", telefono: tel, clave: "secreta1" });
+  const p = (await nueva()).d.token, resumen = async () => (await api("GET", "/api/admin/resumen", null, admin)).d, pedir = t => api("POST", "/api/viajes", { origen: CASA, pago: "efectivo" }, t);
+  const v = (await pedir(p)).d; assert.equal((await api("POST", `/api/viajes/${v.id}/reportar`, { motivo: "nadie" }, c.t)).s, 404, "solo reporta quien aceptó");
+  await api("POST", `/api/conductor/oferta/${v.id}`, { acepta: true }, c.t);
+  assert.equal((await api("POST", `/api/viajes/${v.id}/reportar`, { motivo: "nadie" }, p)).s, 403); assert.equal((await api("POST", `/api/viajes/${v.id}/reportar`, { motivo: "otro" }, c.t)).s, 400);
+  assert.equal((await api("POST", `/api/viajes/${v.id}/reportar`, { motivo: "nadie" }, c.t)).s, 200); assert.equal((await api("GET", "/api/conductor/yo", null, c.t)).d.viaje, null, "reportar cierra el viaje");
+  assert.equal((await api("POST", `/api/viajes/${v.id}/reportar`, { motivo: "broma" }, c.t)).s, 409, "un reporte por pedido");
+  let r = (await resumen()).reportes; assert.equal(r.length, 1); assert.equal(r[0].motivo, "No había nadie"); assert.equal(r[0].pasajero.telefono, "+593990077001");
+  assert.equal((await pedir(p)).s, 200, "un reporte solo no bloquea"); assert.equal((await api("POST", "/api/reservas", { origen: CASA, pago: "efectivo", para: Date.now() + 60000 }, p)).s, 200);
+  assert.equal((await api("POST", "/api/admin/bloqueos", { telefono: tel }, p)).s, 403); assert.equal((await api("POST", "/api/admin/bloqueos", { telefono: "12" }, admin)).s, 400);
+  assert.equal((await api("POST", "/api/admin/bloqueos", { telefono: tel }, admin)).s, 200);
+  const yo = (await api("GET", "/api/pasajeros/yo", null, p)).d; assert.equal(yo.viaje, null, "se cancela lo pendiente"); assert.equal(yo.reservas.length, 0);
+  r = await resumen(); assert.equal(r.reportes.length, 0); assert.equal(r.bloqueados[0].telefono, "+593990077001"); assert.equal(r.bloqueados[0].motivo, "No había nadie");
+  assert.equal((await pedir(p)).s, 403); assert.equal((await api("POST", "/api/reservas", { origen: CASA, pago: "efectivo", para: Date.now() + 60000 }, p)).s, 403);
+  await api("DELETE", "/api/pasajeros/yo", null, p); assert.equal((await nueva()).s, 403, "otra cuenta con el mismo número tampoco");
+  assert.equal((await api("DELETE", "/api/admin/bloqueos/593990077001", null, admin)).s, 200); const q = await nueva(); assert.equal(q.s, 200); assert.equal((await pedir(q.d.token)).s, 200);
+  await api("DELETE", "/api/admin/taxistas/" + c.id, null, admin);
+});
+
+test("el reporte cuenta los viajes de cada taxista con los días de Ecuador", async () => {
+  const { reporte } = require("../src/reporte"), { Memoria } = require("../src/almacen"), m = new Memoria();
+  const ahora = Date.UTC(2026, 11, 25, 2), h = 3600000;           // 24 de diciembre, 21:00 en Quinindé
+  const pon = (id, hace, x) => m.set("viajes", id, { estado: "finalizado", creado: ahora - hace * h, conductorId: "a", conductor: { nombre: "Ana", unidad: "1" }, precioFinal: 2, ...x });
+  await pon("1", 1); await pon("2", 20, { precioFinal: null, calif: { alConductor: { estrellas: 4 } } }); await pon("3", 22); await pon("4", 24 * 8); await pon("5", 1, { estado: "sin_taxi", conductorId: null }); await pon("6", 2, { conductorId: "z", conductor: { nombre: "Ya no está", unidad: "9" } });
+  const ts = [{ id: "a", nombre: "Ana", unidad: "1" }, { id: "b", nombre: "Beto", unidad: "2" }], hoy = await reporte(m, ts, "hoy", ahora), sem = await reporte(m, ts, "semana", ahora);
+  assert.equal(hoy.viajes, 3); assert.equal(hoy.sinTaxi, 1); assert.deepEqual(hoy.hora, { desde: 20, pedidos: 2 });
+  assert.deepEqual(hoy.taxistas.map(t => [t.id, t.viajes, t.cobrado]), [["a", 2, 2], ["z", 1, 2], ["b", 0, 0]], "salen también los que no hicieron ninguno"); assert.equal(hoy.taxistas[0].estrellas, 4); assert.equal(hoy.taxistas[0].anotados, 1);
+  assert.deepEqual(sem.taxistas[0].dias, [0, 0, 0, 0, 0, 1, 2]); assert.equal((await reporte(m, ts, "ayer", ahora)).viajes, 1); assert.equal((await reporte(m, ts, "mes", ahora)).viajes, 5);
+  assert.equal((await api("GET", "/api/admin/reporte?periodo=hoy")).s, 401); const r = await api("GET", "/api/admin/reporte?periodo=mes", null, admin); assert.equal(r.s, 200); assert.equal(r.d.dias, 30);
+});

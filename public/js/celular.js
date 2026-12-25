@@ -1,8 +1,22 @@
 // Avisos del celular con la pantalla apagada (notificaciones). El permiso solo se pide cuando la persona toca el botón.
-import { $, ico, toast, hacer } from "./comun.js";
+import { $, ico, toast, hacer, ventana } from "./comun.js";
 
 const hay = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && location.protocol === "https:";
 const esIphone = /iPhone|iPad|iPod/.test(navigator.userAgent), instalada = matchMedia("(display-mode:standalone)").matches || navigator.standalone === true;
+
+// Instalar la aplicación con su ícono. Chrome avisa cuando se puede; si no, se explica cómo hacerlo a mano.
+let instalador = null;
+const pintarInstalar = () => document.querySelectorAll("[data-instalar]").forEach(x => { x.hidden = instalada || recien; });
+let recien = false;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); instalador = e; });
+addEventListener("appinstalled", () => { instalador = null; recien = true; pintarInstalar(); toast("Listo, ya tienes el ícono en tu celular"); });
+document.addEventListener("click", async e => {
+  if (!e.target.closest("[data-instala]")) return;
+  if (instalador) { const i = instalador; instalador = null; i.prompt(); await i.userChoice.catch(() => {}); return; }
+  ventana(esIphone ? `<p>En Safari, toca Compartir y luego «Agregar a inicio».</p><button class="btn pri ancho" data-cierra>Entendido</button>`
+    : `<ol class="pasos"><li>Abre esta página en Chrome.</li><li>Toca los tres puntos ⋮ de arriba.</li><li>Elige «Instalar aplicación» o «Agregar a la pantalla principal».</li></ol><p class="gris chico">Si llegaste desde WhatsApp o Facebook, primero abre el enlace en Chrome.</p><button class="btn pri ancho" data-cierra>Entendido</button>`, { titulo: "Instalar la aplicación" });
+});
+export const tarjetaInstalar = texto => (instalada || recien ? "" : `<div class="nota convenir instalar" data-instalar>${ico("bajar", 24)}<span class="crece"><b>Instala la aplicación</b><span>${texto}</span><button class="btn verde mini" data-instala style="margin-top:8px">Instalar</button></span></div>`);
 const bytes = t => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 export const estadoAvisos = () => (!hay ? (esIphone && !instalada ? "instalar" : "no") : Notification.permission === "granted" ? "si" : Notification.permission === "denied" ? "negado" : "puede");
 

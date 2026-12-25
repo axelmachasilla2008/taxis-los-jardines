@@ -48,3 +48,17 @@ Pruebas del servidor: `npm test`.
 Nunca subas estos valores al repositorio.
 
 El mapa (OpenFreeMap, con datos de OpenStreetMap), las rutas (OSRM) y la búsqueda (Photon) usan por defecto servicios públicos gratuitos, pensados para poco uso y sin garantía. Si la cooperativa crece, contrata un proveedor y cambia esas tres variables.
+
+## Reconocimiento facial de los taxistas
+
+- Viene apagado. Se enciende en el modo administrador, Taxistas, "Pedir el rostro para trabajar" (`config/rostro`).
+- Se calcula en el celular con `public/vendor/rostro` (face-api 1.7.15 de vladmandic, licencia MIT; unos 8 MB la primera vez). El video nunca se envía.
+- `src/rostro.js` guarda en la colección `rostros` tres lecturas de 128 números y una foto, solo si el taxista acepta. No salen en ninguna ruta pública.
+- La confirmación dura 12 horas y vale para el celular que la hizo. La central puede autorizar por 12 horas o borrar el rostro.
+- Límite: el cálculo se hace en el celular, así que alguien con conocimientos técnicos podría falsearlo. Es un control para la cooperativa, no una prueba de identidad legal.
+
+## Pedidos falsos
+
+- El taxista reporta (`reportes`) y la central decide en Pasajeros si bloquea el número (`bloqueados`). Código en `src/bloqueos.js`.
+- Se bloquea el número, no la cuenta. Los números no se verifican por SMS: alguien podría registrarse con otro.
+- Los reportes y los números bloqueados se conservan aunque la persona borre su cuenta.

@@ -1,6 +1,6 @@
 // Pantalla del pasajero: pedir, seguir el taxi en el mapa, chatear, calificar, historial, taxistas y cuenta.
 import { $, $$, esc, norm, digitos, primerNombre, guardado, dinero, distTxt, minTxt, llegaTxt, horaTxt, fechaTxt, SERVICIOS, ETIQUETAS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, segundosA, restante, pagoTxt, demora, cambiarTema, cartelDemo, portada, placa } from "./comun.js";
-import { renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar } from "./celular.js";
+import { renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar, tarjetaInstalar } from "./celular.js";
 import { crearMapa } from "./mapa.js";
 import { crearHoja } from "./hoja.js";
 import { crearChat } from "./chat.js";
@@ -310,6 +310,7 @@ const VISTAS = {
       <div class="cifras bloque"><div><b>${y.viajes}</b><span>${y.viajes === 1 ? "viaje" : "viajes"}</span></div><div><b>${y.estrellas ? String(y.estrellas).replace(".", ",") : "Nuevo"}</b><span>tu calificación</span></div><div><b>${y.favoritos.length}</b><span>taxistas guardados</span></div></div>
       <div class="lista">${fila("lugar", "casa", "Casa", esc(y.lugares.casa?.nombre || "Agregar dirección"), 'data-campo="casa"')}${fila("lugar", "trabajo", "Trabajo", esc(y.lugares.trabajo?.nombre || "Agregar dirección"), 'data-campo="trabajo"')}${fila("emergencia", "ayuda", "Contacto de confianza", y.emergencia ? `${esc(y.emergencia.nombre)}, ${esc(y.emergencia.telefono)}` : "Para avisarle de tus viajes con un toque")}</div>`
       : `<div class="pila">${portada("Tu cuenta", "Guarda tu casa, tus viajes y tus taxistas de confianza.")}<button class="btn pri alto ancho" data-a="entrar">Entrar o crear cuenta</button></div>`}
+      ${tarjetaInstalar("Queda con su ícono en tu celular y pides tu taxi más rápido.")}
       <div class="lista">${y ? fila("nombre", "editar", "Cambiar mi nombre") + fila("clave", "llave", "Cambiar mi contraseña") : ""}<a class="item" href="#cooperativa"><span class="ic t-edificio">${ico("edificio")}</span><span class="crece"><b>Conoce la cooperativa</b><span>Fotos, central y tarifas</span></span>${ico("sigue", 18)}</a>${fila("invitar", "compartir", "Invita a alguien", "Envía la aplicación por WhatsApp")}${fila("tema", "luna", "Tema claro u oscuro")}</div>
       ${y ? tarjetaAvisos("Te decimos cuando tu taxi llegue o te escriban, aunque el celular esté bloqueado.") : ""}
       <section><p class="rotulo-l">Para la cooperativa</p><div class="lista"><a class="item" href="/conductor"><span class="ic t-auto">${ico("auto")}</span><span class="crece"><b>Soy taxista</b><span>Recibe pedidos y cambia tu estado</span></span>${ico("sigue", 18)}</a><a class="item" href="/panel"><span class="ic t-ayuda">${ico("ayuda")}</span><span class="crece"><b>Modo administrador</b><span>Agrega taxistas, mira los viajes y las tarifas</span></span>${ico("sigue", 18)}</a></div></section>
@@ -331,15 +332,17 @@ const VISTAS = {
 };
 function mostrarVista() { pintar(); if (s.vista !== "pedir") { pantalla.scrollTop = 0; VISTAS[s.vista](); } }
 
+// Mensaje de WhatsApp ya escrito, con los datos que el taxista necesita. La persona lo revisa antes de enviarlo.
+const mensajeA = t => { const o = s.origen; return [`Hola ${primerNombre(t.nombre)}, necesito un taxi. Te escribo desde la aplicación de Taxis Los Jardines.`, s.yo && `Nombre: ${s.yo.nombre}`, o ? `Estoy en: ${o.nombre}` : "Estoy en: ", o && `Mapa: https://maps.google.com/?q=${pTxt(o)}`, s.referencia && `Referencia: ${s.referencia}`, s.destino && `Voy a: ${s.destino.nombre}`].filter(Boolean).join("\n"); };
 async function verPerfil(id) {
   const t = await api("GET", "/api/taxistas/" + id).catch(e => { toast(e.message); return null; }); if (!t) return;
   const fav = () => s.yo?.favoritos.includes(id), anios = t.desde ? new Date().getFullYear() - t.desde : 0, tags = Object.entries(t.etiquetas).filter(([k, n]) => ETIQUETAS[k] && n > 0).sort((a, b) => b[1] - a[1]);
   const puede = t.estado === "disponible" && t.enApp && !activo();
   const total = t.reparto.reduce((a, b) => a + b, 0), llega = s.cerca.llegan.find(l => l.id === id)?.min, mio = activo() && s.viaje.conductor?.id === id, dato = (b, x) => `<div><b>${b}</b><span>${x}</span></div>`;
   const cinco = n => `<span class="cinco" role="img" aria-label="${n} de 5 estrellas">${[1, 2, 3, 4, 5].map(i => `<span class="${i <= n ? "on" : ""}">${ico("estrella", 13)}</span>`).join("")}</span>`;
-  const d = ventana(`<div class="perfil">${avatar(t, "gg")}<h2>${esc(t.nombre)}</h2><p class="gris">${esc([t.modelo, t.color].filter(Boolean).join(", ")) || "Taxi amarillo"}</p><div class="fila">${t.unidad ? `<span class="unidad">${esc(t.unidad)}</span>` : ""}${placa(t.placa)}<span class="estado-t ${t.estado}">${ESTADO[t.estado]}</span></div></div>
+  const d = ventana(`<div class="perfil">${avatar(t, "gg")}<h2>${esc(t.nombre)}</h2><p class="gris">${esc([t.modelo, t.color].filter(Boolean).join(", ")) || "Taxi amarillo"}</p><div class="fila">${t.unidad ? `<span class="unidad">${esc(t.unidad)}</span>` : ""}${placa(t.placa)}<span class="estado-t ${t.estado}">${ESTADO[t.estado]}</span></div>${t.confirmado ? `<p class="chico" style="color:var(--laurel);margin-top:6px">Rostro confirmado hoy</p>` : ""}</div>
     <div class="cifras">${dato(t.estrellas ? String(t.estrellas).replace(".", ",") : "Nuevo", t.opiniones ? `${t.opiniones} ${t.opiniones === 1 ? "opinión" : "opiniones"}` : "sin opiniones")}${dato(t.viajes, t.viajes === 1 ? "viaje" : "viajes")}${puede && llega ? dato(`${llega} min`, "para llegar") : t.desde ? dato(anios < 1 ? "Nuevo" : anios, anios < 1 ? "socio" : anios === 1 ? "año de socio" : "años de socio") : ""}</div>
-    <div class="acciones"><a class="accion" href="tel:+${digitos(t.telefono)}">${ico("tel")}Llamar</a><a class="accion" href="https://wa.me/${digitos(t.telefono)}?text=${encodeURIComponent(`Hola ${primerNombre(t.nombre)}, te escribo desde la aplicación de Taxis Los Jardines. Necesito un taxi en: `)}" target="_blank" rel="noopener">${ico("wa")}WhatsApp</a><button class="accion ${fav() ? "on" : ""}" data-fav aria-pressed="${!!fav()}">${ico("corazon")}Guardar</button></div>
+    <div class="acciones"><a class="accion" href="tel:+${digitos(t.telefono)}">${ico("tel")}Llamar</a><a class="accion" href="https://wa.me/${digitos(t.telefono)}?text=${encodeURIComponent(mensajeA(t))}" target="_blank" rel="noopener">${ico("wa")}WhatsApp</a><button class="accion ${fav() ? "on" : ""}" data-fav aria-pressed="${!!fav()}">${ico("corazon")}Guardar</button></div>
     ${puede || mio ? "" : `<p class="gris">${t.estado === "carrera" ? "Está en una carrera. Escríbele para el siguiente viaje." : t.estado === "disponible" ? "Está disponible, pero sin la aplicación abierta. Llámalo o escríbele." : "Ahora no está trabajando. Puede que no responda."}</p>`}
     ${t.bio ? `<p>${esc(t.bio)}</p>` : ""}${t.horario ? `<p class="fila">${ico("reloj", 19)}${esc(t.horario)}</p>` : ""}
     ${t.servicios.length ? `<ul class="fichas dobla">${t.servicios.map(x => `<li class="ficha">${SERVICIOS[x]}</li>`).join("")}</ul>` : ""}

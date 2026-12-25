@@ -1,16 +1,17 @@
 // Pantalla del taxista: recibir pedidos, llevar el viaje paso a paso, chatear, ver ganancias y editar su perfil.
 /* global qrcode */
 import { $, $$, esc, digitos, primerNombre, guardado, dinero, distTxt, unosMin, minTxt, llegaTxt, horaTxt, SERVICIOS, ESTADO, ico, crearApi, conectar, toast, ventana, confirmar, hacer, copiar, avatar, estrella, puerta, elegirFoto, sonar, distancia, segundosA, restante, cambiarTema, cartelDemo, portada } from "./comun.js";
-import { estadoAvisos, renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar } from "./celular.js";
+import { estadoAvisos, renovarAvisos, quitarAvisos, tarjetaAvisos, escucharActivar, tarjetaInstalar } from "./celular.js";
 import { crearMapa } from "./mapa.js";
 import { crearHoja } from "./hoja.js";
 import { crearChat } from "./chat.js";
+import { reconocer, tarjetaRostro } from "./rostro.js";
 
 const s = { cfg: null, yo: null, viaje: null, oferta: null, pos: null, vista: "manejar", gps: "pidiendo", ganancias: null };
 const raiz = $("#raiz");
 const token = () => guardado.get("sesionTaxista")?.token;
 const api = crearApi(token, () => { if (token()) { guardado.set("sesionTaxista", null); location.reload(); } });
-let m, hoja, chat, dOferta, timbre, cortar;
+let m, hoja, chat, dOferta, timbre, vence, cambiosOferta = 0, cortar;
 const VISTAS_OK = ["manejar", "ganancias", "perfil"];
 
 // ---------- Entrada ----------
@@ -84,10 +85,11 @@ const avisoGps = () => {
   return `<div class="nota roja"><b>${t[0]}</b><p>${t[1]}</p>${s.gps !== "negada" ? `<button class="enlace rojo" data-a="gps">Reintentar</button>` : ""}</div>`;
 };
 const demoBotones = () => (s.cfg.demo ? `<div class="nota azul pila"><p><b>Demostración</b></p>${s.gps !== "bien" ? `<button class="btn ancho" data-a="pruebaGps">Usar ubicación de prueba</button>` : s.yo.estado === "disponible" ? `<button class="btn ancho" data-a="pruebaPedido">Simular un pedido</button>` : `<p>Ponte Disponible para simular un pedido.</p>`}</div>` : "");
+const avisoRostro = () => (s.yo.rostro?.pedir && !s.yo.rostro.ok ? `<div class="nota azul pila"><div><b>${s.yo.rostro.tiene ? "Confirma tu rostro" : "Registra tu rostro"}</b><p>La cooperativa lo pide ${s.yo.rostro.tiene ? "al empezar el día" : "una sola vez, y luego lo confirmas al empezar el día"}.</p></div><button class="btn ancho" data-a="rostro">${s.yo.rostro.tiene ? "Confirmar ahora" : "Registrar ahora"}</button></div>` : "");
 function espera() {
   const e = s.yo.estado, hoy = (s.ganancias || []).filter(v => esHoy(v.t));
   const [t, x] = { disponible: ["Esperando pedidos", estadoAvisos() === "si" ? "Te avisaremos aunque bloquees el celular. Abre la aplicación de vez en cuando para actualizar tu ubicación." : "Deja esta pantalla abierta. Te sonará cuando alguien pida cerca."], carrera: ["Estás en carrera", "No recibes pedidos. Vuelve a Disponible al terminar."], no: ["No estás recibiendo pedidos", "Ponte Disponible cuando empieces a trabajar."] }[e];
-  return `<div class="pila"><div data-corte="min">${estadoSeg()}</div><div data-corte="med" style="padding-inline:4px"><h2>${t}</h2><p class="gris chico">${x}</p></div>${avisoGps()}${e === "no" ? "" : tarjetaAvisos("Recibe los pedidos aunque el celular esté bloqueado.")}
+  return `<div class="pila"><div data-corte="min">${estadoSeg()}</div><div data-corte="med" style="padding-inline:4px"><h2>${t}</h2><p class="gris chico">${x}</p></div>${avisoRostro()}${avisoGps()}${e === "no" ? "" : tarjetaAvisos("Recibe los pedidos aunque el celular esté bloqueado.")}
     <div class="cifras bloque"><div><b>${dinero(hoy.reduce((a, v) => a + v.precio, 0))}</b><span>hoy</span></div><div><b>${hoy.length}</b><span>${hoy.length === 1 ? "viaje" : "viajes"}</span></div><div><b>${s.yo.estrellas ? String(s.yo.estrellas).replace(".", ",") : "Nuevo"}</b><span>calificación</span></div></div>${demoBotones()}</div>`;
 }
 const PASO = { en_camino: ["llego", "Ya llegué"], llego: ["en_viaje", "Iniciar viaje"], en_viaje: ["finalizado", "Terminar viaje"] };
@@ -106,7 +108,7 @@ function enViaje() {
   return `<div class="pila"><div class="pila" data-corte="min"><div class="llegada" id="titular">${titular()}</div><button class="btn pri alto ancho" data-a="avanzar">${PASO[v.estado][1]}</button></div>
     <div class="pila" data-corte="med">${v.estado !== "en_viaje" ? `<div class="nota">${v.reserva ? `<p><b>Reservado para las ${horaTxt(v.reserva)}</b></p>` : ""}<b>${esc(v.origen.nombre)}</b>${v.origen.referencia ? `<p>${esc(v.origen.referencia)}</p>` : ""}</div>` : ""}
     <div class="acciones">${a ? `<button class="accion" data-a="navegar">${ico("ir")}Navegar</button>` : ""}<button class="accion" data-a="chat">${ico("chat")}Chat${n ? `<span class="globo" aria-label="${n} sin leer">${n}</span>` : ""}</button><a class="accion" href="tel:+${digitos(p.telefono)}">${ico("tel")}Llamar</a><button class="accion rojo" data-a="ayuda">${ico("ayuda")}Ayuda</button></div></div>
-    <div class="fila bloque">${avatar(p)}<div class="crece"><b>${esc(p.nombre)}</b><p class="gris">${p.estrellas ? estrella(p.estrellas) : p.viajes ? "Sin calificar" : "Pasajero nuevo"}</p></div><div style="text-align:right"><b class="num">${v.precio ? dinero(v.precio.valor) : "A convenir"}</b><p class="gris">${v.pago}</p></div></div>
+    <div class="fila bloque">${avatar(p)}<div class="crece"><b>${esc(p.nombre)}</b><p class="gris chico">${datosCliente(p)}</p><p class="chico num">${esc(p.telefono)}</p></div><div style="text-align:right"><b class="num">${v.precio ? dinero(v.precio.valor) : "A convenir"}</b><p class="gris">${v.pago}</p></div></div>
     ${v.destino && v.estado !== "en_viaje" ? `<p class="gris">Destino: ${esc(v.destino.nombre)}${v.metros ? `, ${distTxt(v.metros)}` : ""}</p>` : !v.destino ? `<p class="gris">El pasajero te dirá el destino.</p>` : ""}
     ${v.estado !== "en_viaje" ? `<button class="enlace rojo" data-a="cancelar" style="justify-self:center">No puedo hacer este viaje</button>` : ""}</div>`;
 }
@@ -122,45 +124,67 @@ function pintar(enc = false) {
 }
 
 // ---------- Pedido nuevo ----------
+const datosCliente = p => `${p.estrellas ? estrella(p.estrellas) : "Sin calificar"}, ${p.viajes ? `${p.viajes} ${p.viajes === 1 ? "viaje" : "viajes"}` : "es su primer viaje"}`;
 function mostrarOferta(o) {
-  if (dOferta) { if (s.oferta?.id === o.id) return; quitarOferta(); }
+  if (dOferta) { if (s.oferta?.id === o.id) return; quitarOferta(); } if (s.viaje) return;
   s.oferta = o; pintarMapa();
   const llama = () => sonar([988, 1319, 988, 1319], [250, 120, 250]); llama(); timbre = setInterval(llama, 2600);
   dOferta = ventana(`<div class="dlg"><div class="cuenta" style="--dur:${o.restante}ms"><i style="animation-duration:${o.restante}ms"></i></div>
     <div><p class="gris">${o.reserva ? `Reserva para las ${horaTxt(o.reserva)}` : o.directo ? "Te eligió a ti" : "Pedido nuevo"}</p><h1>A ${distTxt(o.hasta.metros)}, ${unosMin(o.hasta.segundos)}</h1></div>
-    <div class="tramo"><p><i></i><span class="crece"><b>${esc(o.origen.nombre)}</b>${o.origen.referencia ? `<small>${esc(o.origen.referencia)}</small>` : ""}</span></p><p><i class="fin"></i><span class="crece"><b>${o.destino ? esc(o.destino.nombre) : "Te dirá el destino"}</b>${o.metros ? `<small>${distTxt(o.metros)}, ${unosMin(o.segundos)}</small>` : ""}</span></p></div>
-    <div class="precio" style="justify-content:space-between"><span>${o.precio ? `<b>${dinero(o.precio.valor)}</b> <span class="gris">${o.destino ? "aprox." : "mínimo"}, ${o.pago}</span>` : `<strong>Valor a convenir</strong><span class="gris">, ${o.pago}</span>`}</span><span>${esc(o.pasajero.nombre)} ${o.pasajero.estrellas ? estrella(o.pasajero.estrellas) : `<span class="gris">nuevo</span>`}</span></div>
-    <div class="par"><button class="btn alto" data-r="0">Rechazar</button><button class="btn pri alto" data-r="1">Aceptar</button></div></div>`, { fija: true, alCerrar: () => { clearInterval(timbre); dOferta = null; } });
+    <div class="nota fila">${avatar(o.pasajero)}<div class="crece"><b>${esc(o.pasajero.nombre)}</b><p class="gris chico">${datosCliente(o.pasajero)}</p></div></div>
+    <div class="tramo"><p><i></i><span class="crece"><small>Recoger en</small><b>${esc(o.origen.nombre)}</b>${o.origen.referencia ? `<small>${esc(o.origen.referencia)}</small>` : ""}</span></p><p><i class="fin"></i><span class="crece"><small>Destino</small><b>${o.destino ? esc(o.destino.nombre) : "Te dirá el destino"}</b>${o.metros ? `<small>${distTxt(o.metros)}, ${unosMin(o.segundos)}</small>` : ""}</span></p></div>
+    <div class="precio" style="justify-content:space-between"><span>${o.precio ? `<b>${dinero(o.precio.valor)}</b> <span class="gris">${o.destino ? "aprox." : "mínimo"}, ${o.pago}</span>` : `<strong>Valor a convenir</strong><span class="gris">, ${o.pago}</span>`}</span></div>
+    <div class="par"><button class="btn alto" data-r="0">Rechazar</button><button class="btn pri alto" data-r="1">Aceptar</button></div></div>`, { fija: true });
   dOferta.setAttribute("aria-label", "Pedido nuevo"); $('[data-r="1"]', dOferta).focus({ focusVisible: false });
-  dOferta.addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (b) hacer(b, async () => { clearInterval(timbre); const si = b.dataset.r === "1"; try { const r = await api("POST", `/api/conductor/oferta/${o.id}`, { acepta: si }); quitarOferta(); if (r.viaje) ponerViaje(r.viaje); else pintarMapa(); } catch (x) { quitarOferta(); throw x; } }); });
+  // Cada ventana maneja su propio cierre: si el mismo pedido vuelve a llegar, la anterior no deja suelta a la nueva.
+  const d = dOferta; let respondido = false;
+  d.addEventListener("click", e => {
+    const b = e.target.closest("[data-r]"); if (!b || respondido) return; respondido = true; clearInterval(timbre); const si = b.dataset.r === "1";
+    if (!si) quitarOferta();
+    hacer(b, async () => { try { const r = await api("POST", `/api/conductor/oferta/${o.id}`, { acepta: si }); if (dOferta === d) quitarOferta(); if (r.viaje) ponerViaje(r.viaje); else pintarMapa(); } catch (x) { if (dOferta === d) quitarOferta(); pintarMapa(); throw x; } });
+  });
+  // Por si el aviso de cierre no llega (sin internet): al vencer el tiempo se cierra sola.
+  vence = setTimeout(() => { if (dOferta === d) { quitarOferta("Se acabó el tiempo para aceptar"); sincronizar(); } }, o.restante + 2500);
 }
-function quitarOferta(msg) { s.oferta = null; dOferta?.close(); if (msg) { toast(msg); pintarMapa(); } }
+function quitarOferta(msg) {
+  const d = dOferta; dOferta = null; s.oferta = null; clearInterval(timbre); clearTimeout(vence); d?.close();
+  navigator.serviceWorker?.getRegistration().then(r => r?.getNotifications({ tag: "oferta" })).then(l => l?.forEach(n => n.close())).catch(() => {});
+  if (msg) { toast(msg); pintarMapa(); }
+}
 
 function ponerViaje(v) {
   const antes = s.viaje?.estado; s.viaje = v; chat.poner(v);
   if (v && s.vista !== "manejar") location.hash = "#manejar"; pintar(v?.estado !== antes);
 }
 function alAviso(e) {
+  if (e.tipo.startsWith("oferta")) cambiosOferta++;
   if (e.tipo === "oferta") mostrarOferta(e.oferta);
   else if (e.tipo === "oferta_fin" && s.oferta?.id === e.id) quitarOferta(e.motivo === "cancelado" ? "El pasajero canceló el pedido" : "Se acabó el tiempo para aceptar");
   else if (e.tipo === "viaje") ponerViaje(e.viaje);
   else if (e.tipo === "estado") { s.yo.estado = e.estado; pintar(); }
+  else if (e.tipo === "rostro") sincronizar();
   else if (e.tipo === "viaje_fin" && s.viaje?.id === e.id) {
     const p = s.viaje.pasajero, id = s.viaje.id; chat.cerrar(); s.viaje = null; traerGanancias(); pintar(true);
     if (e.estado === "finalizado") calificar(id, p, e.precio);
-    else if (e.por === "pasajero") { sonar([660, 440], 300); ventana(`<p>${esc(primerNombre(p.nombre))} canceló el viaje. Ya estás disponible para otros pedidos.</p><button class="btn pri ancho" data-cierra>Entendido</button>`, { titulo: "Viaje cancelado" }); }
+    else if (e.por === "pasajero") { sonar([660, 440], 300); const d = ventana(`<p>${esc(primerNombre(p.nombre))} canceló el viaje. Ya estás disponible para otros pedidos.</p><button class="btn pri ancho" data-cierra>Entendido</button><button class="enlace rojo" data-falso style="justify-self:center">Reportar pedido falso</button>`, { titulo: "Viaje cancelado" }); $("[data-falso]", d).onclick = () => { d.close(); reportar(id); }; }
     else if (e.por === "central") toast("La central canceló el viaje");
   } else if (["mensaje", "leido", "escribiendo"].includes(e.tipo)) { if (chat.al(e, s.viaje) && !chat.abierto()) toast(`${primerNombre(s.viaje.pasajero.nombre)}: ${e.m.texto}`); if (e.tipo === "mensaje") pintar(); }
   else if (e.tipo === "config") api("GET", "/api/config").then(c => { s.cfg = c; });
+}
+// El taxista solo reporta: bloquear el número lo decide la central.
+function reportar(id, activo) {
+  const d = ventana(`<p>${activo ? "Se cancela el viaje y se avisa" : "Se avisa"} a la central, que decide si bloquea el número. ¿Qué pasó?</p><div class="pila">${[["nadie", "No había nadie"], ["no_contesta", "No contesta"], ["broma", "Fue una broma"]].map(([k, t]) => `<button class="btn ancho" data-q="${k}">${t}</button>`).join("")}</div><button class="enlace" data-cierra style="justify-self:center">No reportar</button>`, { titulo: "Reportar pedido falso" });
+  d.addEventListener("click", e => { const b = e.target.closest("[data-q]"); if (b) hacer(b, async () => { await api("POST", `/api/viajes/${id}/reportar`, { motivo: b.dataset.q }); d.close(); toast("Reporte enviado a la central"); }); });
 }
 function calificar(id, p, precio) {
   const d = ventana(`${precio == null ? "" : `<p style="font-size:2.4rem;font-weight:700;line-height:1" class="num">${dinero(precio)}</p>`}<p>¿Cómo fue el viaje con ${esc(primerNombre(p.nombre))}?</p><div class="estrellas">${[1, 2, 3, 4, 5].map(i => `<button data-n="${i}" aria-label="${i} ${i === 1 ? "estrella" : "estrellas"}">${ico("estrella")}</button>`).join("")}</div><button class="btn ancho" data-cierra>Ahora no</button>`, { titulo: "Viaje terminado" });
   $(".estrellas", d).onclick = e => { const b = e.target.closest("[data-n]"); if (!b) return; $$("[data-n]", d).forEach(x => x.classList.toggle("on", +x.dataset.n <= +b.dataset.n)); hacer(b, async () => { await api("POST", `/api/viajes/${id}/calificar`, { estrellas: +b.dataset.n }); toast("Calificación enviada"); d.close(); }); };
 }
 async function sincronizar() {
-  const d = await api("GET", "/api/conductor/yo").catch(() => null); if (!d) return;
+  const antes = cambiosOferta, d = await api("GET", "/api/conductor/yo").catch(() => null); if (!d) return;
   s.yo = d.yo; const cambio = s.viaje?.estado !== d.viaje?.estado; if (s.viaje && !d.viaje) { chat.cerrar(); toast("El viaje ya terminó"); traerGanancias(); } s.viaje = d.viaje; if (d.viaje) chat.poner(d.viaje);
-  if (d.oferta) mostrarOferta(d.oferta); else if (s.oferta) quitarOferta(); pintar(cambio); enviarPos(true);
+  // Si mientras tanto llegó un aviso en vivo, ese es más nuevo que esta respuesta.
+  if (antes === cambiosOferta) { if (d.oferta) mostrarOferta(d.oferta); else if (dOferta) quitarOferta(); } pintar(cambio); enviarPos(true);
 }
 
 // ---------- Ganancias y perfil ----------
@@ -179,6 +203,7 @@ const VISTAS = {
     const y = s.yo;
     $("#pantalla").innerHTML = `<div class="pila-l">${portada("Tu perfil", "Así te ven los pasajeros.")}${puerta(y, { toca: false })}<p class="pie-l" style="margin-top:-16px">El nombre, la unidad, la placa y el vehículo los cambia la administración.</p>
       <div class="acciones"><button class="accion" data-a="foto">${ico("camara")}${y.foto ? "Cambiar foto" : "Subir foto"}</button><button class="accion" data-a="qr">${ico("qr")}Mi código QR</button><button class="accion" data-a="tema">${ico("luna")}Tema</button></div>
+      ${tarjetaRostro(y.rostro)}${tarjetaInstalar("Queda con su ícono en tu celular y se abre como cualquier otra.")}
       <form class="bloque pila" id="fPerfil"><div class="campo"><label for="bio">Sobre ti</label><textarea id="bio" maxlength="280" placeholder="Conozco todos los barrios. Hago viajes a Esmeraldas con reserva.">${esc(y.bio)}</textarea></div>
       <div class="campo"><label for="hor">Horario</label><input id="hor" maxlength="60" placeholder="06:00 a 20:00" value="${esc(y.horario)}"></div>
       <div class="campo"><span class="rotulo">Lo que ofreces</span><div class="fichas dobla">${Object.entries(SERVICIOS).map(([k, t]) => `<button type="button" class="ficha" data-serv="${k}" aria-pressed="${y.servicios.includes(k)}">${t}</button>`).join("")}</div></div>
@@ -190,7 +215,8 @@ const VISTAS = {
 };
 
 const A = {
-  estado(d, b) { if (s.yo.estado === d.v) return; const antes = s.yo.estado; s.yo.estado = d.v; pintar(); api("PUT", "/api/conductor/estado", { estado: d.v }).then(() => { enviarPos(true); toast({ disponible: "Los pasajeros ya te ven disponible", carrera: "Marcado en carrera", no: "Quedaste como no disponible" }[d.v]); }).catch(e => { s.yo.estado = antes; pintar(); toast(e.message); }); },
+  async rostro() { const y = await reconocer(api, s.yo); if (!y) return false; s.yo = y; if (s.vista === "perfil") VISTAS.perfil(); else pintar(); return true; },
+  async estado(d, b) { if (s.yo.estado === d.v) return; if (d.v === "disponible" && s.yo.rostro?.pedir && !s.yo.rostro.ok && !(await A.rostro())) return; const antes = s.yo.estado; s.yo.estado = d.v; pintar(); api("PUT", "/api/conductor/estado", { estado: d.v }).then(() => { enviarPos(true); toast({ disponible: "Los pasajeros ya te ven disponible", carrera: "Marcado en carrera", no: "Quedaste como no disponible" }[d.v]); }).catch(e => { s.yo.estado = antes; pintar(); toast(e.message); }); },
   gps: () => { s.gps = "pidiendo"; pintar(); vigilar(); }, pruebaGps: ubicacionDePrueba,
   pruebaPedido: (_, b) => hacer(b, () => api("POST", "/api/demo/pedido", {})),
   avanzar(_, b) {
@@ -203,8 +229,8 @@ const A = {
   chat() { chat.abrir(s.viaje); },
   ayuda() { const v = s.viaje, c = s.cfg.central, d = ventana(`<p>Si estás en peligro, llama primero al 911.</p><div class="pila"><a class="btn rojo alto ancho" href="tel:911">${ico("tel")}Llamar al 911</a>${c.telefono ? `<a class="btn ancho" href="tel:+${digitos(c.telefono)}">${ico("tel", 19)}Llamar a la central</a>` : ""}<button class="btn ancho" data-al>${ico("ayuda", 19)}Enviar alerta a la central</button></div>`, { titulo: "Ayuda y seguridad" }); $("[data-al]", d).onclick = e => hacer(e.currentTarget, async () => { await api("POST", `/api/viajes/${v.id}/alerta`, {}); toast("Alerta enviada a la central"); }); },
   cancelar() {
-    const v = s.viaje, d = ventana(`<p>${v.preferido ? "Le avisaremos al pasajero." : "Buscaremos otro taxi para el pasajero."}</p><div class="pila">${v.estado === "llego" ? `<button class="btn ancho" data-m="no_aparecio">El pasajero no apareció</button>` : ""}<button class="btn rojo ancho" data-m="no_puedo">No puedo ir, busquen otro taxi</button><button class="btn ancho" data-cierra>Seguir con el viaje</button></div>`, { titulo: "¿Dejar este viaje?" });
-    d.addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) hacer(b, async () => { await api("POST", `/api/viajes/${v.id}/cancelar`, { motivo: b.dataset.m }); d.close(); toast("Viaje cancelado"); }); });
+    const v = s.viaje, d = ventana(`<p>${v.preferido ? "Le avisaremos al pasajero." : "Buscaremos otro taxi para el pasajero."}</p><div class="pila">${v.estado === "llego" ? `<button class="btn ancho" data-m="no_aparecio">El pasajero no apareció</button>` : ""}<button class="btn rojo ancho" data-m="no_puedo">No puedo ir, busquen otro taxi</button>${v.estado === "en_viaje" ? "" : `<button class="btn ancho" data-falso>Es un pedido falso</button>`}<button class="btn ancho" data-cierra>Seguir con el viaje</button></div>`, { titulo: "¿Dejar este viaje?" });
+    d.addEventListener("click", e => { if (e.target.closest("[data-falso]")) { d.close(); return reportar(v.id, true); } const b = e.target.closest("[data-m]"); if (b) hacer(b, async () => { await api("POST", `/api/viajes/${v.id}/cancelar`, { motivo: b.dataset.m }); d.close(); toast("Viaje cancelado"); }); });
   },
   foto: (_, b) => hacer(b, async () => { const f = await elegirFoto(); if (!f) return; s.yo.foto = (await api("PUT", "/api/foto", f)).foto; VISTAS.perfil(); toast("Foto guardada"); }),
   qr() {

@@ -135,6 +135,7 @@ class Despacho {
     if (preferido && !this.taxistas.has(preferido)) throw new Fallo(404, "Ese taxista ya no está en la cooperativa.");
     if (preferido && !(this.libre(preferido) && this.alcanzable(preferido))) throw new Fallo(409, "Ese taxista ya no está libre. Pide el más cercano o elige otro.");
     const r = destino ? await geo.ruta(origen, destino) : null;
+    if (this.vetado?.(pasajero.telefono)) throw new Fallo(403, "Tu número está bloqueado y no puede pedir taxis. Si es un error, llama a la central.");
     if (this.viajeDePasajero(pasajero.id)) throw new Fallo(409, "Ya tienes un viaje en curso.");   // doble toque mientras se calculaba la ruta
     const ahora = Date.now(), t = this.tarifas();
     const v = {
@@ -171,7 +172,7 @@ class Despacho {
     const ms = v.preferido ? this.op.preferidoMs : c.dormido ? this.op.ofertaPushMs : this.op.ofertaMs;
     v.oferta = { conductorId: c.id, metros: Math.round(c.m), total: ms, vence: Date.now() + ms };
     this.avisos.a("conductor", c.id, "oferta", { oferta: this.vistaOferta(v) });
-    this.push.enviar(c.id, { titulo: v.preferido ? "Un pasajero te eligió a ti" : "Pedido nuevo cerca de ti", texto: `Recoger en ${v.origen.nombre}. Toca para aceptar.`, url: "/conductor", tag: "oferta", urgente: true }, Math.ceil(ms / 1000));
+    this.push.enviar(c.id, { titulo: v.preferido ? "Un pasajero te eligió a ti" : "Pedido nuevo cerca de ti", texto: `${primerNombre(v.pasajero.nombre)} está en ${v.origen.nombre}${v.origen.referencia ? ` (${v.origen.referencia})` : ""}. ${v.destino ? `Va a ${v.destino.nombre}. ` : ""}Paga ${v.pago === "transferencia" ? "por transferencia" : "en efectivo"}.`, url: "/conductor", tag: "oferta", urgente: true }, Math.ceil(ms / 1000));
     this.avisarPasajero(v);
     return true;
   }
@@ -252,7 +253,9 @@ class Despacho {
 
   async cerrar(v, estado, fin = {}) {
     const conductorId = v.conductorId;
-    this.quitarOferta(v, "cancelado");
+    const avisado = this.quitarOferta(v, "cancelado");
+    // Reemplaza el aviso del pedido en el celular bloqueado, para que nadie salga a recoger un pedido cancelado.
+    if (avisado && estado === "cancelado") this.push.enviar(avisado, { titulo: "Pedido cancelado", texto: `${primerNombre(v.pasajero.nombre)} ya no necesita el taxi.`, url: "/conductor", tag: "oferta" }, 600);
     v.estado = estado; v.fin = fin; v.tiempos.fin = Date.now();
     this.viajes.delete(v.id); this.cerrados.set(v.id, Date.now() + 1000);
     this.avisarPasajero(v);
@@ -366,7 +369,8 @@ class Despacho {
   vistaOferta(v) {
     return {
       id: v.id, restante: Math.max(0, v.oferta.vence - Date.now()), total: v.oferta.total || this.op.ofertaMs, reserva: v.reserva || null, directo: !!v.preferido,
-      pasajero: { nombre: primerNombre(v.pasajero.nombre), estrellas: v.pasajero.estrellas, viajes: v.pasajero.viajes },
+      // El teléfono solo se entrega cuando acepta: así no lo recibe quien rechaza el pedido.
+      pasajero: { id: v.pasajeroId, nombre: v.pasajero.nombre, foto: v.pasajero.foto || 0, estrellas: v.pasajero.estrellas, viajes: v.pasajero.viajes },
       origen: v.origen, destino: v.destino, metros: v.metros, segundos: v.segundos, precio: v.precio, pago: v.pago, nota: v.nota,
       hasta: { metros: Math.round(v.oferta.metros * 1.35), segundos: geo.segundosA(v.oferta.metros) }
     };

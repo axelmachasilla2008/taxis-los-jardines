@@ -42,7 +42,7 @@ test("viaje completo: el más cercano recibe el pedido, chatean, viajan y califi
   const { d: v } = await api("POST", "/api/viajes", { origen: CASA, destino: PARQUE, referencia: "Portón verde", pago: "efectivo" }, p);
   assert.equal(v.estado, "buscando");
   const o = (await yo(cerca.t)).oferta;
-  assert.equal(o.id, v.id); assert.equal((await yo(lejos.t)).oferta, null);
+  assert.equal(o.id, v.id); assert.equal((await yo(lejos.t)).oferta, null); assert.ok(o.pasajero.nombre && o.pasajero.id); assert.equal("telefono" in o.pasajero, false, "el teléfono se entrega al aceptar");
   assert.equal(JSON.stringify(o).includes("593990"), false, "el teléfono no se muestra antes de aceptar");
   assert.equal((await api("POST", `/api/viajes/${v.id}/mensajes`, { texto: "hola" }, p)).s, 409);
   assert.equal((await api("POST", `/api/conductor/oferta/${v.id}`, { acepta: true }, lejos.t)).s, 409, "solo acepta quien recibió el pedido");

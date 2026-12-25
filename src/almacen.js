@@ -3,7 +3,7 @@
 const cumple = (doc, filtro) => Object.entries(filtro).every(([k, v]) => {
   if (v && typeof v === "object" && !Array.isArray(v)) {
     if ("$in" in v) return v.$in.includes(doc[k]);
-    if ("$gte" in v) return doc[k] >= v.$gte;
+    if ("$gte" in v) return doc[k] >= v.$gte && (!("$lt" in v) || doc[k] < v.$lt);
   }
   return doc[k] === v;
 });
@@ -45,8 +45,9 @@ class Mongo {
   async update(col, id, data) { const r = await this.c(col).updateOne({ _id: id }, { $set: data }); return r.matchedCount > 0; }
   async delete(col, id) { await this.c(col).deleteOne({ _id: id }); }
   async findOne(col, campo, valor) { const d = await this.c(col).findOne({ [campo]: valor }); return d ? this.limpio(d) : null; }
-  async buscar(col, filtro, { orden, limite = 100 } = {}) {
-    let q = this.c(col).find(filtro); if (orden) q = q.sort({ [orden]: -1 });
+  // "campos" trae solo lo necesario: los viajes guardan rutas largas.
+  async buscar(col, filtro, { orden, limite = 100, campos } = {}) {
+    let q = this.c(col).find(filtro); if (campos) q = q.project(Object.fromEntries(campos.map(c => [c, 1]))); if (orden) q = q.sort({ [orden]: -1 });
     return (await q.limit(limite).toArray()).map(d => this.limpio(d));
   }
   async sumar(col, id, cantidades) { await this.c(col).updateOne({ _id: id }, { $inc: cantidades }); }

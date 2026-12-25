@@ -26,6 +26,7 @@ async function sembrar(store) {
   for (const [i, [nombre, unidad, modelo, desde, bio, servicios, nota, viajes]] of GENTE.entries()) {
     const id = "demo" + unidad, n = Math.round(viajes * 0.4);
     await store.set("taxistas", id, { nombre, unidad, modelo, desde, bio, servicios, color: "Amarillo", telefono: "+593 00 000 00" + unidad.slice(1), placa: `XXA-0${unidad}`, horario: i === 2 ? "18:00 a 04:00" : "06:00 a 20:00", viajes, calif: { suma: nota * n, n }, etiquetas: { puntual: Math.round(n * 0.7), amable: Math.round(n * 0.6), conduce_bien: Math.round(n * 0.4) }, creado: ahora });
+    await store.set("rostros", id, { permiso: ahora + 30 * 86400000 });      // los taxistas simulados no tienen cámara
     await store.set("estados", id, { estado: i === 5 ? "no" : "disponible", enLinea: i !== 5, actualizado: ahora });
   }
   // La cuenta con la que se prueba la pantalla del conductor.

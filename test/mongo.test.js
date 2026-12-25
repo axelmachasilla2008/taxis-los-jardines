@@ -10,6 +10,7 @@ const cumple = (d, filtro) => Object.entries(filtro).every(([k, v]) => {
   if (v && typeof v === "object") return Object.entries(v).every(([op, x]) => {
     if (op === "$in") return x.some(y => igual(d[k], y));
     if (op === "$gte") return typeof d[k] === typeof x && d[k] >= x;
+    if (op === "$lt") return typeof d[k] === typeof x && d[k] < x;
     throw new Error("Operador sin imitar: " + op);
   });
   return igual(d[k], v);
@@ -29,7 +30,9 @@ class Coleccion {
   async findOne(f) { return this.todos().find(d => cumple(d, f)) || null; }
   find(f) {
     let r = this.todos().filter(d => cumple(d, f));
-    const q = { sort: o => { const [[k, s]] = Object.entries(o); r.sort((a, b) => s * ((a[k] ?? -Infinity) - (b[k] ?? -Infinity))); return q; }, limit: n => { r = r.slice(0, n); return q; }, toArray: async () => r };
+    const elegir = (d, cs) => { const o = { _id: d._id }; for (const c of cs) { const ps = c.split("."); let a = d, b = o; for (const [i, p] of ps.entries()) { if (a == null || !(p in a)) break; if (i === ps.length - 1) b[p] = a[p]; else { if (a[p] === null || typeof a[p] !== "object") break; b = (b[p] ||= {}); a = a[p]; } } } return o; };
+    let campos = null;
+    const q = { project: o => { campos = Object.keys(o); return q; }, sort: o => { const [[k, s]] = Object.entries(o); r.sort((a, b) => s * ((a[k] ?? -Infinity) - (b[k] ?? -Infinity))); return q; }, limit: n => { r = r.slice(0, n); return q; }, toArray: async () => (campos ? r.map(d => elegir(d, campos)) : r) };
     return q;
   }
   async replaceOne({ _id }, data, { upsert } = {}) {
